@@ -15,6 +15,11 @@ const Planung = (() => {
   const strangKey = s => s.klasse_id + ':' + (s.gruppe_id || 0);
   const tagKurz = iso => L.tag(iso).trim();
   const umfang = n => n + ' Bl';
+  const WT = ['Mo', 'Di', 'Mi', 'Do', 'Fr'];
+  // Kurztext einer freien Spur: "Do · A-Wochen · 10.11.–19.12."
+  const spurText = sp => sp.wochentage.map(d => WT[d - 1]).join(', ') + (sp.woche !== 'alle' ? ' · ' + sp.woche + '-Wochen' : '')
+    + (sp.von || sp.bis ? ' · ' + (sp.von ? tagKurz(sp.von).slice(3) : 'Beginn') + '–' + (sp.bis ? tagKurz(sp.bis).slice(3) : 'Ende') : '');
+  const spurName = id => ((P.plan.freie_spuren || []).find(x => x.id === id) || {}).name || '';
 
   async function zeigen(ortEl, teil) {
     ort = ortEl;
@@ -86,6 +91,7 @@ const Planung = (() => {
         : el('button', { type: 'button', class: 'leicht auf-knopf', 'aria-expanded': offen ? 'true' : 'false',
           'aria-label': 'Lernsituationen ' + (offen ? 'zuklappen' : 'aufklappen'), onclick: ev => { ev.stopPropagation(); aufZu(t.id); } }, offen ? '▾' : '▸'),
       t.lernfeld ? el('span', { class: 'kz', style: 'color:' + lfFarbe(t.lernfeld_id), text: t.lernfeld }) : null,
+      t.spur ? el('span', { class: 'chip blau klein', title: 'Läuft in der Spur „' + t.spur + '“', text: t.spur }) : null,
       P.lesend ? el('span', { class: 'thema-name', text: t.titel })
         : el('button', { type: 'button', class: 'leicht thema-name', onclick: () => (t.pruefung_id ? (location.hash = '#pruefung-' + t.pruefung_id) : themaBearbeiten(t)) }, t.titel),
       t.pruefung_id ? el('span', { class: 'chip rot klein', text: 'Prüfung' }) : null,
@@ -197,6 +203,13 @@ const Planung = (() => {
       p.summe.ueberlauf ? el('span', { class: 'chip rot', text: p.summe.ueberlauf + ' Bl passen nicht mehr' }) : null,
       p.summe.ist_offen && !P.lesend ? el('span', { class: 'chip gelb', title: 'Gehaltene Stunden ohne Ist-Bestätigung' }, L.symbol('offen'), p.summe.ist_offen + ' ohne Ist') : null,
       p.spuren.length ? el('span', { class: 'chip', title: 'Diese Lernfelder haben eigene Blöcke im Stundenplan', text: 'eigene Blöcke: ' + p.spuren.map(x => x.nummer).join(', ') }) : null,
+      (p.freie_spuren || []).map(sp => {
+        const text = 'Spur ' + sp.name + ' · ' + spurText(sp);
+        const titel = sp.themen + (sp.themen === 1 ? ' Thema' : ' Themen') + ' · ' + sp.bloecke + (sp.bloecke === 1 ? ' Block' : ' Blöcke') + ' genutzt'
+          + (P.lesend ? '' : ' · antippen zum Bearbeiten');
+        return P.lesend ? el('span', { class: 'chip blau', title: titel, text })
+          : el('button', { type: 'button', class: 'chip blau', title: titel, onclick: () => spurBearbeiten(sp) }, text);
+      }),
       s && s.gruppen && s.gruppen.length ? el('span', { class: 'chip gr', title: 'Gruppenstunden am selben Tag bekommen denselben Stoff und zählen zusammen als ein Schritt der Klasse. ' +
         p.summe.geteilt + ' Schritte im Schuljahr sind geteilt.', text: s.gruppen.join(' + ') + ' · ' + p.summe.geteilt + ' geteilt' }) : null,
       el('span', { class: 'rechts' },
@@ -204,6 +217,7 @@ const Planung = (() => {
           [['bloecke', 'Doppelstunden'], ['tage', 'Tage'], ['schuljahr', 'Schuljahr']].map(([a, t]) =>
             el('button', { type: 'button', class: wahl.ansicht === a ? 'an' : null, onclick: () => { wahl.ansicht = a; zeichnen(); } }, t))),
         P.lesend ? null : el('button', { type: 'button', onclick: () => themaBearbeiten(null) }, L.symbol('plus'), 'Thema'),
+        P.lesend ? null : el('button', { type: 'button', title: 'Eigene Tage mit eigener Themenfolge, z. B. Projektarbeit donnerstags', onclick: () => spurBearbeiten(null) }, L.symbol('plus'), 'Spur'),
         P.lesend ? null : el('a', { class: 'knopf', href: '#planung-bibliothek' }, L.symbol('pakete'), 'Aus Bibliothek'))));
     if (!p.themen.length && P.lesend) {
       teile.push(el('div', { class: 'leer', text: P.lesend.name + ' hat für diese Klasse noch keine Themen geplant.' }));
@@ -303,6 +317,7 @@ const Planung = (() => {
     const kopf2 = el('tr', {}, gruppen.map(g => g.typ === 'ferien' ? null : g.spalten.map((c, n) => el('th', {
       class: 'zeit' + (n === 0 ? ' tag-start' : '') + wochenKlasse(g) + (c.nutzbar ? '' : ' aus'),
       title: L.tag(c.datum, true) + ' ' + c.beginn + (c.gruppe ? ' · ' + c.gruppe + (c.zweit ? ' (gleicher Stoff wie die Gruppe davor)' : '') : '')
+        + (c.nutzbar && c.spur_id ? ' · Spur ' + spurName(c.spur_id) : '')
         + (c.nutzbar ? (c.art !== 'regulaer' ? ' · ' + (c.art === 'zusatz' ? 'Zusatzstunde' : 'verschoben') : '')
         : ' · ' + (c.zustand === 'ausfall' ? 'fällt aus' : c.zustand === 'vertreten' ? 'vertreten' : 'verschoben') + (c.grund ? ': ' + c.grund : '')) },
     c.beginn, c.gruppe ? el('span', { class: 'gr-kurz', text: c.gruppe }) : null))));
@@ -521,6 +536,9 @@ const Planung = (() => {
     }, 'Lernfeld anlegen');
     const hinweis = el('textarea', { maxlength: 4000, rows: 3, placeholder: 'Lehrstoff, Material, Hinweise (für „Lehrstoff kopieren“ in Stufe C2)' });
     hinweis.value = t ? t.hinweis : '';
+    const spuren = p.freie_spuren || [];
+    const spur = el('select', {}, el('option', { value: '', text: '– normale Folge –' }), spuren.map(sp =>
+      el('option', { value: sp.id, text: sp.name + ' · ' + spurText(sp), selected: t && t.spur_id === sp.id ? true : null })));
     const weitere = t ? [
       { text: 'Entfernen', klasse: 'warnen', speichern: () => L.api('POST', '/api/thema/' + t.id + '/loeschen', {}) },
     ] : [];
@@ -532,6 +550,7 @@ const Planung = (() => {
           el('div', { class: 'stapel', style: 'gap:2px' }, L.feld('Lernfeld', lf), el('div', {}, lfNeu))),
         t && t.ls.length ? el('p', { class: 'leise klein', text: t.ls.length + (t.ls.length === 1 ? ' Lernsituation' : ' Lernsituationen') + ' mit ' + umfang(t.verteilt)
           + (t.verteilt > t.bloecke ? ' – mehr als der Umfang, das Thema wächst auf ' + umfang(t.verteilt) + '.' : t.verteilt < t.bloecke ? ' · noch offen ' + umfang(t.bloecke - t.verteilt) + '.' : ' · Umfang ganz verteilt.') }) : null,
+        spuren.length ? L.feld('Spur', spur, 'In einer Spur läuft das Thema nur an deren Tagen, sonst in der normalen Folge') : null,
         L.feld('Hinweis', hinweis),
         t ? el('div', { class: 'zeile' },
           L.nebenknopf('↑ nach oben', () => schieben(t, -1), 'klein'),
@@ -539,7 +558,38 @@ const Planung = (() => {
           t.von ? el('span', { class: 'leise klein', text: 'läuft ' + tagKurz(t.von) + (t.bis !== t.von ? ' bis ' + tagKurz(t.bis) : '') }) : null) : null),
       speichern: () => L.api('POST', t ? '/api/thema/' + t.id : '/api/thema', {
         klasse_id: wahl.klasse, gruppe_id: wahl.gruppe, schuljahr_id: wahl.schuljahr,
-        titel: titel.value, bloecke: Number(bloecke.value), lernfeld_id: lf.value || null, hinweis: hinweis.value }),
+        titel: titel.value, bloecke: Number(bloecke.value), lernfeld_id: lf.value || null, hinweis: hinweis.value,
+        spur_id: Number(spur.value) || null }),
+    });
+    if (r) await neuLaden();
+  }
+
+  // Freie Spur der Klasse: eigene Tage (jede Woche oder nur A-/B-Wochen, optional von-bis) mit eigener Themenfolge
+  async function spurBearbeiten(sp) {
+    const sj = P.plan.schuljahr;
+    const name = el('input', { maxlength: 60, value: sp ? sp.name : '', placeholder: 'z. B. Projektarbeit oder Transistoren' });
+    const tage = WT.map((_, i) => el('input', { type: 'checkbox', value: i + 1, checked: sp && sp.wochentage.includes(i + 1) ? true : null }));
+    const woche = el('select', {}, [['alle', 'jede Woche'], ['A', 'nur A-Wochen'], ['B', 'nur B-Wochen']].map(([w, text]) =>
+      el('option', { value: w, text, selected: (sp ? sp.woche : 'alle') === w ? true : null })));
+    const von = el('input', { type: 'date', value: sp && sp.von ? sp.von : '', min: sj.beginn, max: sj.ende });
+    const bis = el('input', { type: 'date', value: sp && sp.bis ? sp.bis : '', min: sj.beginn, max: sj.ende });
+    const weitere = sp ? [{ text: 'Entfernen', klasse: 'warnen', speichern: () => L.api('POST', '/api/spur/' + sp.id + '/loeschen', {}) }] : [];
+    const r = await L.dialog({
+      titel: sp ? 'Spur' : 'Neue Spur', weitere,
+      inhalt: el('div', { class: 'felder' },
+        el('p', { class: 'leise klein', text: 'An den Tagen der Spur laufen nur ihre Themen (auch Zusatzstunden an diesen Tagen). Was sonst dort läge, rückt nahtlos '
+          + 'in die nächsten freien Blöcke, alles Folgende entsprechend nach hinten. Braucht die Spur einen Block nicht (Themen schon fertig), nutzt ihn die normale Folge.' }),
+        L.feld('Name', name),
+        el('div', { class: 'feld' }, el('span', { text: 'Wochentage' }),
+          el('div', { class: 'zeile' }, tage.map((c, i) => el('label', { class: 'haken' }, c, WT[i])))),
+        L.feld('Woche', woche, 'A- und B-Wochen wie im Stundenplan'),
+        el('div', { class: 'felder zwei' }, L.feld('von', von, 'leer = ab Schuljahresbeginn'), L.feld('bis', bis, 'leer = bis Schuljahresende')),
+        el('p', { class: 'leise klein', text: sp ? sp.themen + (sp.themen === 1 ? ' Thema läuft' : ' Themen laufen') + ' in dieser Spur, '
+          + sp.bloecke + (sp.bloecke === 1 ? ' Block' : ' Blöcke') + ' genutzt. Entfernen: die Themen fließen wieder in der normalen Folge.'
+          : 'Danach ordnest du der Spur im Thema-Dialog ihre Themen zu.' })),
+      speichern: () => L.api('POST', sp ? '/api/spur/' + sp.id : '/api/spur', {
+        klasse_id: wahl.klasse, schuljahr_id: wahl.schuljahr, name: name.value,
+        wochentage: tage.filter(c => c.checked).map(c => Number(c.value)), woche: woche.value, von: von.value || null, bis: bis.value || null }),
     });
     if (r) await neuLaden();
   }
