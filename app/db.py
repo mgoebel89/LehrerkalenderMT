@@ -663,6 +663,23 @@ MIGRATIONEN = [
     ALTER TABLE schueler ADD COLUMN entlassen_zum TEXT;
     ALTER TABLE schueler ADD COLUMN entlassen_von INTEGER REFERENCES lehrkraft(id) ON DELETE SET NULL
     """,
+    # 28: Freie Spuren (0.29.0): je Klasse und Schuljahr benannte Spuren mit Wochentagen, Woche (jede/A/B) und optional
+    #     von-bis. Ihre Bloecke gehoeren nur den Themen der Spur (plan_thema.spur_id); der Rest fliesst drumherum.
+    """
+    CREATE TABLE plan_spur (
+        id INTEGER PRIMARY KEY,
+        lehrkraft_id INTEGER NOT NULL REFERENCES lehrkraft(id) ON DELETE CASCADE,
+        klasse_id INTEGER NOT NULL REFERENCES klasse(id) ON DELETE CASCADE,
+        schuljahr_id INTEGER NOT NULL REFERENCES schuljahr(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        wochentage TEXT NOT NULL,
+        woche TEXT NOT NULL DEFAULT 'alle' CHECK (woche IN ('alle', 'A', 'B')),
+        von TEXT,
+        bis TEXT,
+        erstellt TEXT NOT NULL);
+    CREATE INDEX plan_spur_strang ON plan_spur (lehrkraft_id, klasse_id, schuljahr_id);
+    ALTER TABLE plan_thema ADD COLUMN spur_id INTEGER REFERENCES plan_spur(id) ON DELETE SET NULL
+    """,
 ]
 
 
