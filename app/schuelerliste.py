@@ -179,55 +179,114 @@ def loeschen(con, lid, sid):
     return z
 
 
+# Spalten der Schuelerliste in einer CSV: je Feld die moeglichen Ueberschriften in Vorrang-Reihenfolge (klein, nur
+# Buchstaben). Moodle: Vorname, Nachname, E-Mail-Adresse. WebUntis (Stammdaten > Schueler, Export, Tabulator):
+# name (= Kurzname!), longName (Nachname), foreName (Vorname), klasse.name, exitDate, address.email ... Uebernommen werden
+# nur Name, Vorname und E-Mail; Geburtsdatum, Adresse, Attest, Nachteilsausgleich usw. bleiben bewusst draussen.
 SPALTEN = {
-    "vorname": ("vorname", "firstname", "first name"), "nachname": ("nachname", "lastname", "last name", "surname", "name"),
-    "email": ("emailadresse", "email", "emailaddress", "mail"),
+    "nachname": ("nachname", "longname", "familienname", "lastname", "surname", "name"),
+    "vorname": ("vorname", "forename", "rufname", "firstname"),
+    "email": ("emailadresse", "email", "addressemail", "emailaddress", "mail"),
+    "klasse": ("klassename", "klasse", "class"),
+    "austritt": ("exitdate", "austrittsdatum", "austritt"),
 }
 
 
-def moodle_csv(con, lid, kid, text):
-    """Teilnehmerliste aus Moodle (CSV) in die gemeinsame Liste einlesen: neue Schueler anlegen, vorhandene (gleiche
-    E-Mail oder gleicher Name) nur erkennen, nie umbenennen. Rueckgabe {neu: [namen], vorhanden: [namen], leer: anzahl}."""
+def _csv_datum(text):
+    """20250731, 2025-07-31 oder 31.07.2025 -> date; sonst None."""
+    t = (text or "").strip()
+    for muster, form in ((r"\d{8}", "%Y%m%d"), (r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d"), (r"\d{1,2}\.\d{1,2}\.\d{4}", "%d.%m.%Y")):
+        if re.fullmatch(muster, t):
+            try:
+                return datetime.datetime.strptime(t, form).date()
+            except ValueError:
+                return None
+    return None
+
+
+def _klassenschluessel(name):
+    return re.sub(r"\s+", "", (name or "").lower())
+
+
+def csv_einlesen(con, lid, kid, text, heute=None):
+    """Schuelerliste aus einer CSV (Moodle-Teilnehmerliste oder WebUntis-Export) in die gemeinsame Liste einlesen: neue
+    Schueler anlegen, vorhandene (gleiche E-Mail oder gleicher Name) nur erkennen, nie umbenennen. Hat die Datei eine
+    Spalte Klasse (WebUntis), zaehlen nur Zeilen der gewaehlten Klasse. Austritt (exitDate): vorbei -> vorhandene Schueler
+    sind nicht mehr in der Klasse, neue werden nicht angelegt; kuenftig -> letzter Tag wie bei einer Ausschulung.
+    Rueckgabe {neu, vorhanden, leer, andere_klasse, ausgetreten: [namen], austritt_geplant: [namen], uebersprungen}."""
     kid = klasse_pruefen(con, lid, kid)
-    text = (text or "").lstrip("﻿")
+    heute = heute or db.heute()
+    text = (text or "").lstrip("\ufeff")
     if not text.strip():
         raise SchuelerFehler("Die Datei ist leer.")
     erste = text.splitlines()[0]
-    trenner = ";" if erste.count(";") > erste.count(",") else ("\t" if erste.count("\t") > erste.count(",") else ",")
+    trenner = max((";", "\t", ","), key=lambda t: erste.count(t))
     leser = csv.reader(io.StringIO(text), delimiter=trenner)
-    kopf = [re.sub(r"[^a-z ]", "", (k or "").lower().replace("-", "")).strip() for k in next(leser, [])]
+    kopf = [re.sub(r"[^a-z]", "", (k or "").lower()) for k in next(leser, [])]
     spalte = {}
     for feld, namen in SPALTEN.items():
-        for i, k in enumerate(kopf):
-            if k.replace(" ", "") in [n.replace(" ", "") for n in namen] and feld not in spalte:
-                spalte[feld] = i
+        for n in namen:
+            if n in kopf:
+                spalte[feld] = kopf.index(n)
+                break
     if "nachname" not in spalte:
-        raise SchuelerFehler("In der Datei fehlt die Spalte „Nachname“ (Moodle: Teilnehmer/innen → Download als CSV).")
+        raise SchuelerFehler("In der Datei fehlt die Spalte „Nachname“ (Moodle: Teilnehmer/innen → Download als CSV; "
+                             "WebUntis: Stammdaten → Schüler → Export).")
+    klassenname = con.execute("SELECT name FROM klasse WHERE id = ?", (kid,)).fetchone()["name"]
     vorhanden = liste(con, lid, kid)
     nach_mail = {s["email"].lower(): s for s in vorhanden if s["email"]}
     nach_name = {_namensschluessel(s): s for s in vorhanden}
-    ergebnis = {"neu": [], "vorhanden": [], "leer": 0}
+    ergebnis = {"neu": [], "vorhanden": [], "leer": 0, "andere_klasse": 0, "ausgetreten": [], "austritt_geplant": [], "uebersprungen": 0}
+    fremde = set()
     for z in leser:
         wert = lambda f: z[spalte[f]].strip() if f in spalte and spalte[f] < len(z) else ""   # noqa: E731
         nachname, vorname, email = wert("nachname"), wert("vorname"), wert("email")
         if not nachname:
             ergebnis["leer"] += 1
             continue
+        if "klasse" in spalte and wert("klasse") and _klassenschluessel(wert("klasse")) != _klassenschluessel(klassenname):
+            ergebnis["andere_klasse"] += 1
+            fremde.add(wert("klasse"))
+            continue
+        austritt = _csv_datum(wert("austritt"))
         treffer = nach_mail.get(email.lower()) if email else None
         treffer = treffer or nach_name.get(normalisiert(nachname) + "|" + normalisiert(vorname))
+        if austritt and austritt < heute:
+            # ausgetreten: nicht neu anlegen; wer schon in der Liste ist, ist ab jetzt nicht mehr in der Klasse
+            if treffer and treffer.get("aktiv", True):
+                con.execute("UPDATE schueler SET aktiv = 0, entlassen_zum = COALESCE(entlassen_zum, ?) WHERE id = ?",
+                            (austritt.isoformat(), treffer["id"]))
+                treffer["aktiv"] = False
+                ergebnis["ausgetreten"].append(treffer["name"])
+            else:
+                ergebnis["uebersprungen"] += 1
+            continue
         if treffer:
+            if austritt and treffer.get("aktiv", True) and not treffer.get("entlassen_zum"):
+                # Austritt steht schon fest: letzter Tag wie bei einer Ausschulung, danach automatisch nicht mehr in der Klasse
+                con.execute("UPDATE schueler SET entlassen_zum = ? WHERE id = ?", (austritt.isoformat(), treffer["id"]))
+                treffer["entlassen_zum"] = austritt.isoformat()
+                ergebnis["austritt_geplant"].append(treffer["name"])
             if email and not treffer["email"]:   # nur fehlende E-Mail ergaenzen, Namen bleiben
                 con.execute("UPDATE schueler SET email = ? WHERE id = ?", (email[:120], treffer["id"]))
                 treffer["email"] = email[:120]
             ergebnis["vorhanden"].append(treffer["name"])
             continue
         neu = speichern(con, lid, {"klasse_id": kid, "nachname": nachname, "vorname": vorname, "email": email})
+        if austritt:
+            con.execute("UPDATE schueler SET entlassen_zum = ? WHERE id = ?", (austritt.isoformat(), neu))
+            ergebnis["austritt_geplant"].append(nachname + (", " + vorname if vorname else ""))
         s = {"id": neu, "nachname": nachname, "vorname": vorname, "email": email, "name": nachname + (", " + vorname if vorname else "")}
         nach_name[normalisiert(nachname) + "|" + normalisiert(vorname)] = s
         if email:
             nach_mail[email.lower()] = s
         ergebnis["neu"].append(s["name"])
+    if fremde and not ergebnis["neu"] and not ergebnis["vorhanden"]:
+        raise SchuelerFehler("In der Datei steht keine Zeile der Klasse %s, sondern %s." % (klassenname, ", ".join(sorted(fremde)[:5])))
     return ergebnis
+
+
+moodle_csv = csv_einlesen    # frueherer Name (Moodle-Teilnehmerliste)
 
 
 # --- Doppelungen und Zusammenfuehren ---

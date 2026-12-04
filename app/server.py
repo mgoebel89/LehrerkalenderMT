@@ -21,7 +21,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, abos, beobachtungen, db, exporte, formulare, fotos, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, qr, schuelerliste, schule, stundenplan, totp, updates, vpn, wiederherstellung
+from . import VERSION, abos, beobachtungen, db, exporte, formulare, fotoimport, fotos, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, qr, schuelerliste, schule, stundenplan, totp, updates, vpn, wiederherstellung
 
 BASIS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(BASIS, "web")
@@ -36,7 +36,7 @@ COOKIE = "lkmt"
 KOPF = "X-Lehrerkalender"
 MAX_BODY = 1024 * 1024
 MAX_BODY_GROSS = 16 * 1024 * 1024        # Fotos und Skizzen der Unterrichtsbesuche (Base64)
-GROSSE_ANFRAGEN = re.compile(r"/api/ub/eintraege/\d+/(foto|skizze)")
+GROSSE_ANFRAGEN = re.compile(r"/api/ub/eintraege/\d+/(foto|skizze)|/api/schueler/fotoimport/(analyse|uebernehmen)")
 UB_SEITEN = {"": "ub-uebersicht.html", "/einstellungen": "ub-einstellungen.html", "/besuch": "ub-besuch.html", "/erfassen": "ub-erfassen.html"}
 SEITEN = {"/anmelden": "anmelden.html", "/app": "app.html", "/einrichtung": "einrichtung.html", "/einladung": "einladung.html"}
 STATISCH = re.compile(r"/static/([a-z0-9_-]+\.(css|js|svg|png|ico))")
@@ -255,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
         except (konten.KontoFehler, grunddaten.GrunddatenFehler, notenschluessel.SchluesselFehler, qr.QrFehler,
                 stundenplan.StundenplanFehler, planung.PlanungFehler, abos.AboFehler, pruefungen.PruefungFehler,
                 updates.UpdateFehler, schule.SchuleFehler, formulare.FormularFehler, vpn.VpnFehler, kollegium.KollegiumFehler,
-                wiederherstellung.WiederherstellungFehler, schuelerliste.SchuelerFehler, beobachtungen.BeobachtungFehler) as f:
+                wiederherstellung.WiederherstellungFehler, schuelerliste.SchuelerFehler, beobachtungen.BeobachtungFehler, fotoimport.ImportFehler) as f:
             self.fehler(400, str(f))
         except (BrokenPipeError, ConnectionResetError, ssl.SSLError, socket.timeout):
             pass
@@ -1040,7 +1040,7 @@ def _schueler_schritt(art, funktion):
 def api_moodle_csv(h, con, daten):
     k = h.konto(con)
     with db.transaktion(con):
-        r = schuelerliste.moodle_csv(con, k["id"], _ganzzahl(daten.get("klasse_id")), daten.get("text"))
+        r = schuelerliste.csv_einlesen(con, k["id"], _ganzzahl(daten.get("klasse_id")), daten.get("text"))
         db.protokoll(con, k["kuerzel"], "schueler_eingelesen", klasse_id=daten.get("klasse_id"), neu=len(r["neu"]))
     h.antwort(200, r)
 
@@ -1077,6 +1077,20 @@ def api_schueler_foto_loeschen(h, con, daten, sid):
         fotos.loeschen(con, k["id"], _ganzzahl(sid))
         db.protokoll(con, k["kuerzel"], "schueler_foto_geloescht", schueler_id=int(sid))
     h.antwort(200, {"ok": True})
+
+
+def api_fotoimport_analyse(h, con, daten):
+    """Fotoliste (PDF) auswerten: Fotos mit Vorschlag, wer darauf ist (noch nichts gespeichert)."""
+    k = h.konto(con)
+    h.antwort(200, fotoimport.analysieren(con, k["id"], _ganzzahl(daten.get("klasse_id")), daten.get("pdf")))
+
+
+def api_fotoimport_uebernehmen(h, con, daten):
+    k = h.konto(con)
+    with db.transaktion(con):
+        n = fotoimport.uebernehmen(con, k["id"], _ganzzahl(daten.get("klasse_id")), daten.get("zuordnung"))
+        db.protokoll(con, k["kuerzel"], "fotos_importiert", klasse_id=daten.get("klasse_id"), anzahl=n)
+    h.antwort(200, {"uebernommen": n})
 
 
 def api_fotoliste_pdf(h, con, daten):
@@ -1671,6 +1685,8 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("POST", r"/api/schueler/" + ID + "/foto", api_schueler_foto_setzen),
     ("POST", r"/api/schueler/" + ID + "/foto/loeschen", api_schueler_foto_loeschen),
     ("GET", r"/api/schueler/fotoliste\.pdf", api_fotoliste_pdf),
+    ("POST", r"/api/schueler/fotoimport/analyse", api_fotoimport_analyse),
+    ("POST", r"/api/schueler/fotoimport/uebernehmen", api_fotoimport_uebernehmen),
     ("GET", r"/api/beobachtungen", api_beobachtungen),
     ("GET", r"/api/beobachtungen/stunde", api_beobachtungen_stunde),
     ("GET", r"/api/beobachtungen/schueler/" + ID + r"\.pdf", api_beobachtungen_schueler_pdf),
