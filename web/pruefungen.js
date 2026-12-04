@@ -1130,10 +1130,15 @@ const Pruefungen = (() => {
           if (!ja) { datei.value = ''; return; }
           r = ja;
         }
-        L.meldung(r.neu.length + ' neu, ' + r.vorhanden.length + ' schon vorhanden' + (r.andere_klasse ? ', ' + r.andere_klasse + ' aus anderen Klassen übersprungen' : '')
-          + (r.ausgetreten.length ? ', ' + r.ausgetreten.length + ' laut WebUntis ausgetreten (jetzt nicht mehr in der Klasse)' : '')
-          + (r.austritt_geplant.length ? ', ' + r.austritt_geplant.length + ' mit festem Austrittsdatum' : '')
-          + (r.uebersprungen ? ', ' + r.uebersprungen + ' Ausgetretene nicht angelegt' : '') + (r.leer ? ', ' + r.leer + ' Zeilen ohne Namen' : '') + '.');
+        // Fehlen Felder in der Antwort, laeuft auf dem Server noch eine aeltere Version (Update ohne Neustart des Dienstes)
+        const veraltet = !Array.isArray(r.ausgetreten) || !Array.isArray(r.austritt_geplant);
+        const anzahl = x => (Array.isArray(x) ? x.length : 0);
+        L.meldung(anzahl(r.neu) + ' neu, ' + anzahl(r.vorhanden) + ' schon vorhanden' + (r.andere_klasse ? ', ' + r.andere_klasse + ' aus anderen Klassen übersprungen' : '')
+          + (anzahl(r.ausgetreten) ? ', ' + anzahl(r.ausgetreten) + ' laut WebUntis ausgetreten (jetzt nicht mehr in der Klasse)' : '')
+          + (anzahl(r.austritt_geplant) ? ', ' + anzahl(r.austritt_geplant) + ' mit festem Austrittsdatum' : '')
+          + (r.uebersprungen ? ', ' + r.uebersprungen + ' Ausgetretene nicht angelegt' : '') + (r.leer ? ', ' + r.leer + ' Zeilen ohne Namen' : '') + '.'
+          + (veraltet ? ' Hinweis: Der Server arbeitet noch mit einer älteren Version (Austritt und Klassen-Rückfrage fehlen). Bitte das Update erneut ausführen bzw. den Dienst neu starten.' : ''),
+          veraltet);
         schuelerZeigen();
       } catch (e) { L.meldung(e.message, true); }
       datei.value = '';
