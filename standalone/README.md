@@ -79,8 +79,8 @@ und Webseiten im Browser kommen nicht an die Daten.
 
 Die Programmdateien baut GitHub Actions (`.github/workflows/abwesenheiten.yml`) auf Windows, macOS und Linux,
 testet sie und startet sie einmal zur Probe. Bei einem Pull Request liegen die Dateien nur beim Lauf unter **Actions**;
-nach jeder Änderung auf `main` (oder **Actions → Abwesenheiten-Programm → Run workflow** auf `main`) wird das
-Release `abwesenheiten-v<Version>` angelegt bzw. seine Dateien ersetzt und als neuestes Release markiert – darauf
+nach jeder Änderung auf `main` (oder über **Actions → Abwesenheiten-Programm → Run workflow**) wird das
+Release `abwesenheiten-v<Version>` angelegt; jedes System legt seine Datei hinein, sobald sie fertig ist – darauf
 zeigen die festen Links unter „Download“. Text der Release-Seite: `standalone/DOWNLOAD.md`.
 
 Von Hand (auf dem jeweiligen Zielsystem, im Repo-Ordner):
