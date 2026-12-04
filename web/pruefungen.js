@@ -1116,7 +1116,9 @@ const Pruefungen = (() => {
         try { text = new TextDecoder('utf-8', { fatal: true }).decode(roh); } catch (e) { text = new TextDecoder('windows-1252').decode(roh); }
         const r = await L.api('POST', '/api/schueler/moodle', { klasse_id: listeKlasse, text });
         L.meldung(r.neu.length + ' neu, ' + r.vorhanden.length + ' schon vorhanden' + (r.andere_klasse ? ', ' + r.andere_klasse + ' aus anderen Klassen übersprungen' : '')
-          + (r.ausgetreten ? ', ' + r.ausgetreten + ' ausgetreten' : '') + (r.leer ? ', ' + r.leer + ' Zeilen ohne Namen' : '') + '.');
+          + (r.ausgetreten.length ? ', ' + r.ausgetreten.length + ' laut WebUntis ausgetreten (jetzt nicht mehr in der Klasse)' : '')
+          + (r.austritt_geplant.length ? ', ' + r.austritt_geplant.length + ' mit festem Austrittsdatum' : '')
+          + (r.uebersprungen ? ', ' + r.uebersprungen + ' Ausgetretene nicht angelegt' : '') + (r.leer ? ', ' + r.leer + ' Zeilen ohne Namen' : '') + '.');
         schuelerZeigen();
       } catch (e) { L.meldung(e.message, true); }
       datei.value = '';
@@ -1142,7 +1144,7 @@ const Pruefungen = (() => {
           el('button', { type: 'button', title: 'Fotos aus einer Fotoliste (PDF) übernehmen, z. B. aus einem Schulprogramm', onclick: () => Fotos.importieren(listeKlasse, schuelerZeigen) }, L.symbol('fotos'), 'Fotoliste einlesen'),
           el('button', { type: 'button', title: 'Teilnehmerliste aus Moodle oder Schülerexport aus WebUntis (CSV)', onclick: () => datei.click() }, L.symbol('hoch'), 'CSV einlesen (Moodle/WebUntis)'),
           el('button', { type: 'button', class: 'haupt', onclick: () => schuelerDialog(null, gruppen) }, L.symbol('plus'), 'Schüler'))),
-      el('p', { class: 'leise klein', text: 'Rechtsklick auf einen Schüler (am Tablet: lange tippen) öffnet ein Menü, z. B. „Beobachtung notieren“. Die Liste ist für alle Lehrkräfte dieser Klasse dieselbe: Namen, E-Mail und „in der Klasse“ ändert jede und jeder für alle. Deine Gruppeneinteilung, Prüfungen und Noten bleiben privat. CSV aus Moodle (Kurs → Teilnehmer/innen → alle auswählen → „Download als CSV“) oder aus WebUntis (Schülerliste exportieren; bei mehreren Klassen zählen nur Zeilen dieser Klasse, Ausgetretene entfallen). Übernommen werden nur Name, Vorname und E-Mail; es kommen nur neue Schüler dazu, vorhandene Namen werden nie geändert.' }),
+      el('p', { class: 'leise klein', text: 'Rechtsklick auf einen Schüler (am Tablet: lange tippen) öffnet ein Menü, z. B. „Beobachtung notieren“. Die Liste ist für alle Lehrkräfte dieser Klasse dieselbe: Namen, E-Mail und „in der Klasse“ ändert jede und jeder für alle. Deine Gruppeneinteilung, Prüfungen und Noten bleiben privat. CSV aus Moodle (Kurs → Teilnehmer/innen → alle auswählen → „Download als CSV“) oder aus WebUntis (Schülerliste exportieren; bei mehreren Klassen zählen nur Zeilen dieser Klasse; ein Austrittsdatum aus WebUntis wird übernommen). Übernommen werden nur Name, Vorname und E-Mail; es kommen nur neue Schüler dazu, vorhandene Namen werden nie geändert.' }),
       S.doppelungen.length ? doppelungenKarte(S.doppelungen) : null,
       S.schueler.length && listeAnsicht === 'fotos' ? Fotos.raster(S.schueler, oeffnen, menue) :
       S.schueler.length ? el('div', { class: 'karte rollbar' }, el('table', { class: 'liste' },
