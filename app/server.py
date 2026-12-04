@@ -1052,6 +1052,12 @@ def api_abwesenheiten(h, con, daten):
     h.antwort(200, abwesenheiten.uebersicht(con, k["id"], _ganzzahl(h.abfrage("klasse")), h.abfrage("von") or None, h.abfrage("bis") or None))
 
 
+
+def api_abwesenheiten_pdf(h, con, daten):
+    k = h.konto(con)
+    inhalt, name = abwesenheiten.bericht_pdf(con, k["id"], _ganzzahl(h.abfrage("klasse")), h.abfrage("von") or None, h.abfrage("bis") or None, k["name"])
+    h.herunterladen(inhalt, "application/pdf", name)
+
 def api_abwesenheiten_pruefen(h, con, daten):
     k = h.konto(con)
     h.antwort(200, abwesenheiten.pruefen(con, k["id"], _ganzzahl(daten.get("klasse_id")), daten.get("text"), daten.get("dateiname") or ""))
@@ -1711,6 +1717,7 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("POST", r"/api/schueler/moodle", api_moodle_csv),
     ("POST", r"/api/schueler/zusammenfuehren", api_schueler_zusammenfuehren),
     ("GET", r"/api/abwesenheiten", api_abwesenheiten),
+    ("GET", r"/api/abwesenheiten/bericht\.pdf", api_abwesenheiten_pdf),
     ("POST", r"/api/abwesenheiten/pruefen", api_abwesenheiten_pruefen),
     ("POST", r"/api/abwesenheiten/einlesen", api_abwesenheiten_einlesen),
     ("POST", r"/api/abwesenheiten/loeschen", api_abwesenheiten_loeschen),

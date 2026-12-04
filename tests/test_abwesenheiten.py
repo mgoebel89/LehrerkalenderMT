@@ -24,6 +24,7 @@ BERICHT = "\r\n".join([
     zeile("Albers", "Ahmet", "20.11.2026", "08:30", "20.11.2026", "09:15", "P", "nicht entsch."),
     zeile("Albers", "Ahmet", "25.11.2026", "07:45", "30.11.2026", "20:45", "K", "offen", text="Attest folgt"),
     zeile("Neu", "Xaver", "16.11.2026", "07:45", "16.11.2026", "20:45", "K", "entsch."),
+    zeile("Clausen", "Clara", "02.12.2026", "07:45", "02.12.2026", "20:45", "Prüfung", "entsch."),
     zeile("Fremd", "Fritz", "18.11.2026", "07:45", "18.11.2026", "20:45", "K", "entsch.", klasse="FT 1"),
 ]) + "\r\n"
 
@@ -41,7 +42,7 @@ class Abwesenheiten(MitKollegin):
 
     def test_lesen(self):
         e = abwesenheiten.lesen(BERICHT)
-        self.assertEqual(len(e), 6)
+        self.assertEqual(len(e), 7)
         self.assertEqual((e[0]["nachname"], e[0]["von_datum"], e[0]["von_zeit"], e[0]["status"]),
                          ("Wirth", datetime.date(2026, 11, 18), "07:45", "entschuldigt"))
         self.assertEqual([x["status"] for x in e[2:4]], ["nicht_entschuldigt", "offen"])
@@ -53,13 +54,13 @@ class Abwesenheiten(MitKollegin):
         p = abwesenheiten.pruefen(self.con, self.lid, self.k24, BERICHT, DATEI, heute=HEUTE)
         self.assertEqual((p["klasse"], p["passend"], p["vorschlag"]), ("BSMT 24a", None, "BSMT 24"))
         self.assertEqual(p["klassen"], ["BSMT 24", "FT 1"])
-        self.assertEqual((p["von"], p["bis"], p["eintraege"]), ("2026-11-16", "2026-12-04", 5))
+        self.assertEqual((p["von"], p["bis"], p["eintraege"]), ("2026-11-16", "2026-12-04", 6))
         with self.assertRaises(abwesenheiten.AbwesenheitFehler):   # ohne Bestaetigung nichts einlesen
             self.einlesen(klasse=None)
 
     def test_uebersicht(self):
         r = self.einlesen()
-        self.assertEqual((r["eintraege"], r["ersetzt"], r["ohne_schueler"]), (5, 0, ["Neu, Xaver"]))
+        self.assertEqual((r["eintraege"], r["ersetzt"], r["ohne_schueler"]), (6, 0, ["Neu, Xaver"]))
         u = abwesenheiten.uebersicht(self.con, self.lid, self.k24, heute=HEUTE)
         # Mo und Fr (gob), Mi (rei); Brueckentag 27.11. frei
         self.assertEqual([t["datum"][5:] for t in u["tage"]],
@@ -68,7 +69,7 @@ class Abwesenheiten(MitKollegin):
         self.assertEqual([x["name"] for x in u["schueler"]], ["Albers, Ahmet", "Clausen, Clara", "Wirth, Björn", "Neu, Xaver"])
         w = s["Wirth, Björn"]["zellen"]
         self.assertEqual((w["2026-11-18"]["kuerzel"], w["2026-11-18"]["farbe"]), ("K", "gruen"))
-        self.assertEqual(w["2026-11-23"]["kuerzel"], "V14")
+        self.assertEqual((w["2026-11-23"]["kuerzel"], w["2026-11-23"]["farbe"]), ("V14", "gelb"))
         a = s["Albers, Ahmet"]["zellen"]
         self.assertEqual((a["2026-11-20"]["kuerzel"], a["2026-11-20"]["farbe"]), ("P½", "rot"))
         self.assertEqual(sorted(i for i in a if a[i]["kuerzel"] == "–"), ["2026-11-25", "2026-11-30"])
@@ -76,7 +77,9 @@ class Abwesenheiten(MitKollegin):
         self.assertEqual(a["2026-11-25"]["eintraege"][0]["text"], "Attest folgt")
         self.assertEqual(s["Albers, Ahmet"]["summe"], {"fehltage": 3, "unentschuldigt": 1, "offen": 2, "verspaetungen": 0, "minuten": 0})
         self.assertEqual(s["Wirth, Björn"]["summe"]["verspaetungen"], 1)
-        self.assertEqual(s["Clausen, Clara"]["zellen"], {})
+        c = s["Clausen, Clara"]["zellen"]
+        self.assertEqual(list(c), ["2026-12-02"])
+        self.assertEqual((c["2026-12-02"]["kuerzel"], c["2026-12-02"]["eintraege"][0]["grund"]), ("Pr", "Prüfung"))
         self.assertTrue(s["Neu, Xaver"]["fremd"])
         self.assertTrue(all(t["abgedeckt"] for t in u["tage"]))
 
@@ -91,6 +94,16 @@ class Abwesenheiten(MitKollegin):
         self.assertIn("2026-11-25", s["Albers, Ahmet"]["zellen"])       # ausserhalb des Zeitraums bleibt
         self.assertEqual(len(u["importe"]), 2)
 
+    def test_kuerzel(self):
+        self.assertEqual([abwesenheiten.kurz(g) for g in ("K", "BS", "Prüfung", "", " krank ")], ["K", "BS", "Pr", "A", "kr"])
+
+    def test_pdf(self):
+        self.einlesen()
+        inhalt, name = abwesenheiten.bericht_pdf(self.con, self.lid, self.k24, "2026-11-16", "2026-12-04", lehrkraft="Matthias Göbel")
+        self.assertTrue(inhalt.startswith(b"%PDF"))
+        self.assertIn(b"Attest folgt", inhalt)
+        self.assertEqual(name, "Abwesenheiten BSMT 24a 2026-11-16 bis 2026-12-04.pdf")
+
     def test_zugriff(self):
         # Kollege rei hat die Klasse im Stundenplan: darf sehen und einlesen; eine fremde Lehrkraft nicht
         self.einlesen(lid=self.rid)
@@ -98,7 +111,7 @@ class Abwesenheiten(MitKollegin):
         with self.assertRaises(schuelerliste.SchuelerFehler):
             abwesenheiten.uebersicht(self.con, self.rid, self.k25, heute=HEUTE)
         with db.transaktion(self.con):
-            self.assertEqual(abwesenheiten.loeschen(self.con, self.lid, self.k24), 5)
+            self.assertEqual(abwesenheiten.loeschen(self.con, self.lid, self.k24), 6)
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM abwesenheit_import").fetchone()[0], 0)
 
 

@@ -123,7 +123,7 @@ def _kopf(seite, p, klasse, unterzeile, kd):
 
 def _fuss(seite, nr, gesamt, lehrkraft, kd):
     """Fuss im DRS-Design: Farbband Blau/Gruen/Pink/Gelb (4:1:1:1) ueber der Webadresse, rechts Ersteller und Seite."""
-    b, _ = A4
+    b, _ = seite.groesse
     breite, luecke = 45 * MM, 0.8 * MM
     teil = (breite - 3 * luecke) / 7
     x = 15 * MM

@@ -601,11 +601,12 @@ table.kal { border-collapse: separate; border-spacing: 0; width: 100%; font-size
 .aw-tabelle td.da { color: var(--leise); font-weight: 400; }
 .aw-z.gruen, .aw-muster.gruen { background: #eef5d8; color: #4b6a00; }
 .aw-z.rot, .aw-muster.rot { background: var(--rot-hell); color: var(--rot); }
+.aw-z.gelb, .aw-muster.gelb { background: #fdf1d6; color: #8a5800; }
 .aw-z.offen, .aw-muster.offen { background: #f1f3f6; color: var(--text); }
 .aw-tabelle .unbekannt, .aw-muster.unbekannt { background: repeating-linear-gradient(135deg, #fff 0 4px, #f3f5f8 4px 8px); }
 .aw-tabelle th.unbekannt { color: #a3abb8; }
 .aw-z.kommentar::after, .aw-muster.kommentar::after { content: ''; position: absolute; top: 0; right: 0; border-style: solid;
-  border-width: 0 8px 8px 0; border-color: transparent var(--gelb) transparent transparent; }
+  border-width: 0 8px 8px 0; border-color: transparent var(--blau) transparent transparent; }
 .aw-summe { padding: 0 8px !important; font-variant-numeric: tabular-nums; font-weight: 600; min-width: 42px; }
 .aw-summe.erste { border-left: 2px solid var(--linie-stark); }
 .aw-summe.rot { color: var(--rot); }

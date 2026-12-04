@@ -117,8 +117,8 @@ const Abwesenheiten = (() => {
   function legende() {
     const muster = (klasse, text, erklaerung) => el('span', { class: 'aw-leg' }, el('span', { class: 'aw-muster ' + klasse, text }), erklaerung);
     return el('div', { class: 'aw-legende' },
-      muster('da', '·', 'den ganzen Tag da'), muster('offen', '–', 'Abwesenheit offen'), muster('gruen', 'V12', 'Verspätung in Minuten'),
-      muster('gruen', 'K', 'entschuldigt (Kürzel aus WebUntis)'), muster('rot', 'K', 'nicht entschuldigt'), muster('gruen', 'K½', 'nur ein Teil des Tages'),
+      muster('da', '·', 'den ganzen Tag da'), muster('offen', '–', 'Abwesenheit offen'), muster('gelb', 'V12', 'Verspätung in Minuten'),
+      muster('gruen', 'K', 'entschuldigt (Kürzel aus WebUntis, längere Wörter auf 2 Buchstaben gekürzt)'), muster('rot', 'K', 'nicht entschuldigt'), muster('gruen', 'K½', 'nur ein Teil des Tages'),
       muster('kommentar', '', 'mit Kommentar: darüberfahren oder antippen'), muster('unbekannt', '', 'kein Bericht für diesen Tag'));
   }
 
@@ -204,6 +204,9 @@ const Abwesenheiten = (() => {
       el('div', { class: 'zeile' }, auswahl, el('span', { class: 'zeile', style: 'flex-wrap:nowrap;gap:6px' }, von, el('span', { class: 'leise', text: '–' }), bis),
         (zustand.von || zustand.bis) ? el('button', { type: 'button', class: 'leicht klein', onclick: () => { zustand.von = zustand.bis = ''; neu(); } }, 'Schuljahr bis heute') : null,
         el('span', { class: 'rechts zeile' }, datei,
+          el('button', { type: 'button', disabled: A.tage.length ? null : true, title: 'Die Tabelle mit allen Kommentaren als PDF (A4 quer)',
+            onclick: () => L.ansehen('/api/abwesenheiten/bericht.pdf?klasse=' + A.klasse.id + '&von=' + A.von + '&bis=' + A.bis).catch(e => L.meldung(e.message, true)) },
+            L.symbol('formular'), 'PDF'),
           el('button', { type: 'button', class: 'haupt', title: 'Bericht „Abwesenheiten“ aus WebUntis als CSV', onclick: () => datei.click() }, L.symbol('hoch'), 'WebUntis-Bericht einlesen'))),
       el('p', { class: 'leise klein' }, stand ? stand + ' · ' : '', 'Nur zur Übersicht: Die Anwesenheit wird ausschließlich in WebUntis geführt. Ein neuer Bericht ersetzt den gewählten Zeitraum.'),
       !A.importe.length ? el('div', { class: 'banner klein' }, 'Für ', el('b', { text: A.klasse.name }), ' ist noch kein Bericht eingelesen. In WebUntis den Bericht „Abwesenheiten“ der Klasse für den gewünschten Zeitraum als CSV exportieren (Datei AbsenceList_….csv) und hier mit „WebUntis-Bericht einlesen“ hochladen.') : null,
