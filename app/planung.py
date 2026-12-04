@@ -8,9 +8,14 @@ Begriffe
   Thema        Ein Eintrag der Themenfolge eines Strangs (meist aus der Bibliothek kopiert). Sein Umfang ist das Budget;
                die Lernsituationen darin fuellen es nach und nach, der Rest fliesst als "noch offen" mit. Brauchen die LS
                mehr, waechst das Thema.
-  Spur         Bloecke im Stundenplan koennen optional einem Lernfeld zugeordnet sein (parallele Lernfelder, z. B.
-               montags LF 7, donnerstags LF 9). Themen dieses Lernfelds fliessen nur in diese Bloecke; alle anderen
-               Themen fliessen in Reihenfolge in die Bloecke ohne Lernfeld.
+  Spur         Eine eigene Reihe von Bloecken mit eigener Themenfolge. Zwei Arten:
+               - Lernfeld-Spur: Bloecke im Stundenplan koennen einem Lernfeld zugeordnet sein (parallele Lernfelder,
+                 z. B. montags LF 7, donnerstags LF 9). Themen dieses Lernfelds fliessen nur in diese Bloecke.
+               - Freie Spur (plan_spur): in der Planung je Klasse benannt, mit Wochentagen, Woche (jede/A/B) und
+                 optional von-bis, z. B. "Transistoren: Di in A-Wochen, 10.11.-19.12.". Ihre Bloecke (auch
+                 Zusatzstunden und hierher verschobene an diesen Tagen) gehoeren nur den Themen mit dieser Spur; sie
+                 geht einer Lernfeld-Spur vor. Was sonst dort liefe, rueckt nahtlos in die naechsten freien Bloecke.
+               Alle anderen Themen fliessen in Reihenfolge in die Bloecke ohne Spur.
 
 Fliessen: Die Bloecke eines Strangs sind die regulaeren Stunden laut Stundenplan im Schuljahr (ohne Ferien, Feiertage,
 Ausfaelle, Stunden mit Vertretung und weggeschobene), dazu Zusatzstunden und hierher verschobene Stunden. Pruefungen mit
@@ -260,13 +265,15 @@ def thema_speichern(con, lid, daten, tid=None):
         kid, gid, sid = alt["klasse_id"], alt["gruppe_id"], alt["schuljahr_id"]
     werte = (_text(daten.get("titel"), "einen Titel"), _bloecke(daten.get("bloecke") or 1),
              _lernfeld_der_klasse(con, kid, daten.get("lernfeld_id")), _text(daten.get("hinweis"), "den Hinweis", 4000, False))
+    # Spur: ohne das Feld bleibt sie beim Aendern, wie sie ist
+    spur = _spur_der_klasse(con, lid, kid, sid, daten.get("spur_id")) if "spur_id" in daten or tid is None else alt["spur_id"]
     if tid is None:
         reihe = con.execute("SELECT COALESCE(MAX(reihenfolge), 0) + 1 FROM plan_thema WHERE lehrkraft_id = ? AND klasse_id = ? "
                             "AND COALESCE(gruppe_id, 0) = ? AND schuljahr_id = ?", (lid, kid, gid or 0, sid)).fetchone()[0]
         return con.execute("INSERT INTO plan_thema (lehrkraft_id, klasse_id, gruppe_id, schuljahr_id, reihenfolge, titel, bloecke, "
-                           "lernfeld_id, hinweis, erstellt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                           (lid, kid, gid, sid, reihe) + werte + (db.jetzt(),)).lastrowid
-    con.execute("UPDATE plan_thema SET titel = ?, bloecke = ?, lernfeld_id = ?, hinweis = ? WHERE id = ?", werte + (tid,))
+                           "lernfeld_id, hinweis, spur_id, erstellt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (lid, kid, gid, sid, reihe) + werte + (spur, db.jetzt())).lastrowid
+    con.execute("UPDATE plan_thema SET titel = ?, bloecke = ?, lernfeld_id = ?, hinweis = ?, spur_id = ? WHERE id = ?", werte + (spur, tid))
     return tid
 
 
@@ -313,6 +320,109 @@ def festsetzen(con, lid, tid, datum, beginn):
     if not isinstance(beginn, str) or not stundenplan.UHRZEIT.fullmatch(beginn):
         raise PlanungFehler("Ungültiger Block.")
     con.execute("UPDATE plan_thema SET fest_datum = ?, fest_beginn = ? WHERE id = ?", (datum, beginn, tid))
+
+
+# --- Freie Spuren einer Klasse ---
+
+WOCHEN = ("alle", "A", "B")
+
+
+def _spur(con, lid, spid):
+    z = con.execute("SELECT * FROM plan_spur WHERE id = ? AND lehrkraft_id = ?", (spid, lid)).fetchone()
+    if z is None:
+        raise PlanungFehler("Diese Spur gibt es nicht.")
+    return z
+
+
+def _spur_dict(z):
+    s = dict(z)
+    s["wochentage"] = [int(x) for x in s["wochentage"].split(",") if x]
+    return s
+
+
+def spuren_der_klasse(con, lid, kid, sid):
+    """Freie Spuren einer Klasse im Schuljahr: [{id, name, wochentage: [1..5], woche, von, bis}], nach Name."""
+    return [_spur_dict(z) for z in con.execute("SELECT * FROM plan_spur WHERE lehrkraft_id = ? AND klasse_id = ? AND schuljahr_id = ? "
+                                               "ORDER BY name, id", (lid, kid, sid))]
+
+
+def _datum_oder_leer(wert, feld):
+    if wert in (None, ""):
+        return None
+    try:
+        return datetime.date.fromisoformat(wert).isoformat()
+    except (TypeError, ValueError):
+        raise PlanungFehler("Ungültiges Datum (%s)." % feld)
+
+
+def spur_speichern(con, lid, daten, spid=None):
+    """Freie Spur anlegen bzw. aendern: name, wochentage (Liste 1-5), woche ('alle'|'A'|'B'), von/bis (leer = ganzes
+    Schuljahr). Zwei Spuren derselben Klasse duerfen sich nicht ueberschneiden (gleicher Tag, passende Woche, Zeitraum)."""
+    if spid is None:
+        kid, _, sid = _strang_aus(con, lid, daten)
+    else:
+        alt = _spur(con, lid, spid)
+        kid, sid = alt["klasse_id"], alt["schuljahr_id"]
+    name = _text(daten.get("name"), "einen Namen für die Spur", 60)
+    tage = daten.get("wochentage")
+    if not isinstance(tage, list) or not tage:
+        raise PlanungFehler("Bitte mindestens einen Wochentag wählen.")
+    try:
+        tage = sorted({int(x) for x in tage})
+    except (TypeError, ValueError):
+        raise PlanungFehler("Ungültiger Wochentag.")
+    if not all(1 <= x <= stundenplan.SCHULTAGE for x in tage):
+        raise PlanungFehler("Ungültiger Wochentag.")
+    woche = daten.get("woche") or "alle"
+    if woche not in WOCHEN:
+        raise PlanungFehler("Ungültige Woche.")
+    von, bis = _datum_oder_leer(daten.get("von"), "von"), _datum_oder_leer(daten.get("bis"), "bis")
+    if von and bis and bis < von:
+        raise PlanungFehler("Das Ende der Spur liegt vor ihrem Beginn.")
+    for s in spuren_der_klasse(con, lid, kid, sid):
+        if s["id"] == spid:
+            continue
+        gemeinsam = set(tage) & set(s["wochentage"])
+        if not gemeinsam or not ("alle" in (woche, s["woche"]) or woche == s["woche"]):
+            continue
+        if (von or "") <= (s["bis"] or "9999-12-31") and (s["von"] or "") <= (bis or "9999-12-31"):
+            raise PlanungFehler("Die Spur überschneidet sich mit der Spur „%s“ (%s)."
+                                % (s["name"], ", ".join(stundenplan.WOCHENTAGE[x - 1] for x in sorted(gemeinsam))))
+    werte = (name, ",".join(str(x) for x in tage), woche, von, bis)
+    if spid is None:
+        return con.execute("INSERT INTO plan_spur (lehrkraft_id, klasse_id, schuljahr_id, name, wochentage, woche, von, bis, erstellt) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (lid, kid, sid) + werte + (db.jetzt(),)).lastrowid
+    con.execute("UPDATE plan_spur SET name = ?, wochentage = ?, woche = ?, von = ?, bis = ? WHERE id = ?", werte + (spid,))
+    return spid
+
+
+def spur_loeschen(con, lid, spid):
+    """Spur entfernen; ihre Themen fliessen danach wieder in der normalen Folge mit (spur_id wird NULL)."""
+    _spur(con, lid, spid)
+    con.execute("UPDATE plan_thema SET spur_id = NULL WHERE spur_id = ?", (spid,))
+    con.execute("DELETE FROM plan_spur WHERE id = ?", (spid,))
+
+
+def spur_zum(spuren, datum, regel):
+    """Die freie Spur, zu der ein Tag gehoert (oder None): Wochentag, Woche (A/B) und Zeitraum passen."""
+    if not spuren:
+        return None
+    tag = datetime.date.fromisoformat(datum)
+    ab = stundenplan.ab_woche(tag, regel)
+    for s in spuren:
+        if tag.isoweekday() in s["wochentage"] and s["woche"] in ("alle", ab) and (s["von"] or "") <= datum <= (s["bis"] or "9999-12-31"):
+            return s
+    return None
+
+
+def _spur_der_klasse(con, lid, kid, sid, spur_id):
+    spid = _id(spur_id)
+    if spid is None:
+        return None
+    if con.execute("SELECT 1 FROM plan_spur WHERE id = ? AND lehrkraft_id = ? AND klasse_id = ? AND schuljahr_id = ?",
+                   (spid, lid, kid, sid)).fetchone() is None:
+        raise PlanungFehler("Diese Spur gehört nicht zu dieser Klasse.")
+    return spid
 
 
 # --- Lernsitutationen eines Themas der Planung ---
@@ -375,7 +485,8 @@ def aus_bibliothek(con, lid, daten):
                    (b["lernfeld_id"], kid)).fetchone() is None:
         raise PlanungFehler("Der Baustein gehört zu einem anderen Bildungsgang als die Klasse.")
     tid = thema_speichern(con, lid, {"klasse_id": kid, "gruppe_id": gid, "schuljahr_id": sid, "titel": b["titel"],
-                                     "bloecke": max(b["bloecke"], 1), "lernfeld_id": b["lernfeld_id"], "hinweis": b["hinweis"]})
+                                     "bloecke": max(b["bloecke"], 1), "lernfeld_id": b["lernfeld_id"], "hinweis": b["hinweis"],
+                                     "spur_id": daten.get("spur_id")})
     con.execute("UPDATE plan_thema SET baustein_id = ? WHERE id = ?", (b["id"], tid))
     kinder = con.execute("SELECT * FROM baustein WHERE eltern_id = ? ORDER BY reihenfolge, id", (b["id"],)).fetchall()
     for n, k in enumerate(kinder):
@@ -530,10 +641,18 @@ def fliessen(themen, bloecke, ist=None):
     Rueckgabe: (belegung, info) mit belegung[i] = (thema_id, teil, bedarf, ls_id oder None) fuer Block i oder None und
     info[thema_id] = {zugeteilt, bedarf, ueberlauf, bloecke, nadel, ls: {ls_id: [bloecke]}, offen: [bloecke]}."""
     ist = ist or {}
-    spuren = {b["lernfeld_id"] for b in bloecke if b["lernfeld_id"]}
+    # Spur eines Blocks bzw. Themas: freie Spur ("s", id) vor Lernfeld-Spur (lernfeld_id) vor der normalen Folge (None).
+    # Bloecke einer freien Spur zaehlen nicht fuer die Lernfeld-Spuren; was sonst dort liefe, fliesst drumherum.
+    spuren = {b["lernfeld_id"] for b in bloecke if b["lernfeld_id"] and not b.get("spur_id")}
+
+    def spur_von(x):
+        if x.get("spur_id"):
+            return ("s", x["spur_id"])
+        return x.get("lernfeld_id") if x.get("lernfeld_id") in spuren else None
+
     spur_bloecke = {}
     for i, b in enumerate(bloecke):
-        spur_bloecke.setdefault(b["lernfeld_id"] if b["lernfeld_id"] in spuren else None, []).append(i)
+        spur_bloecke.setdefault(spur_von(b), []).append(i)
     belegung = [None] * len(bloecke)
     info = {}
     for t in themen:
@@ -547,7 +666,7 @@ def fliessen(themen, bloecke, ist=None):
 
     spur_themen = {}
     for t in themen:
-        spur_themen.setdefault(t["lernfeld_id"] if t["lernfeld_id"] in spuren else None, []).append(t)
+        spur_themen.setdefault(spur_von(t), []).append(t)
 
     # 0. Pruefungen unterbrechen den Unterricht: sie belegen ihren Termin vor allem anderen, gleich welches Lernfeld
     #    der Block hat und ob dort ein festgesetztes Thema liegt (bei mehreren Bloecken die folgenden desselben Tages).
@@ -688,14 +807,27 @@ def _strang_rechnen(con, lid, kid, gid, sj, kal=None, ist=None):
     for b in bloecke + weg:
         b["gruppe"] = gnamen.get(b["gruppe_id"], "") if b["gruppe_id"] else ""
     gruppen_ = schritte_bilden(bloecke, weg, _feste_paare(con, lid, kid, bloecke))
+    frei_spuren = spuren_der_klasse(con, lid, kid, sj["id"])
+    for b in bloecke + weg:
+        s = spur_zum(frei_spuren, b["datum"], kal.regel)
+        b["spur_id"] = s["id"] if s else None
     schritte = []
     for g in gruppen_:
         erster = bloecke[g[0]]
         schritte.append({"datum": erster["datum"], "beginn": erster["beginn"], "ende": erster["ende"], "lernfeld_id": erster["lernfeld_id"],
-                         "keys": {(bloecke[j]["datum"], bloecke[j]["beginn"]) for j in g}, "bloecke": g})
+                         "spur_id": erster["spur_id"], "keys": {(bloecke[j]["datum"], bloecke[j]["beginn"]) for j in g}, "bloecke": g})
     ist_schritte = {(x["datum"], x["beginn"]): _ist_zusammen(ist.get(k) for k in x["keys"]) for x in schritte}
     themen = _themen(con, lid, kid, None, sj["id"])
     belegung, info = fliessen(themen, schritte, ist_schritte)
+    # Bloecke einer freien Spur, die ihre Themen nicht brauchen (fertig vor dem Enddatum, noch keine Themen), gehen an
+    # die normale Folge zurueck; die Themen der Spur behalten dabei ihre Bloecke.
+    leer = [n for n, x in enumerate(schritte) if x["spur_id"] and belegung[n] is None]
+    if leer:
+        for n in leer:
+            schritte[n]["spur_id"] = None
+            for i in schritte[n]["bloecke"]:
+                bloecke[i]["spur_id"] = None
+        belegung, info = fliessen(themen, schritte, ist_schritte)
     ls_zaehler = {}
     for n, x in enumerate(schritte):
         thema_id, teil, von_, ls_id = belegung[n] if belegung[n] else (None, None, None, None)
@@ -747,8 +879,15 @@ def plan(con, lid, kid, gid, sid, jetzt=None):
     lf = {z["id"]: dict(z) for z in sorted(con.execute("SELECT l.id, l.nummer, l.name, l.stunden FROM lernfeld l JOIN klasse k "
                                                        "ON k.bildungsgang_id = l.bildungsgang_id WHERE k.id = ?", (kid,)),
                                            key=lambda z: natuerlich(z["nummer"]))}
+    frei_spuren = spuren_der_klasse(con, lid, kid, sid)
+    namen_spur = {s["id"]: s["name"] for s in frei_spuren}
+    for s in frei_spuren:
+        s["bloecke"] = sum(1 for x in schritte if x["spur_id"] == s["id"])
+        s["rest"] = sum(1 for x in schritte if x["spur_id"] == s["id"] and not x["vergangen"])
+        s["themen"] = sum(1 for t in themen if t["spur_id"] == s["id"])
     for t in themen:
         x = info[t["id"]]
+        t["spur"] = namen_spur.get(t["spur_id"], "")
         t.update(zugeteilt=x["zugeteilt"], bedarf=x["bedarf"], ueberlauf=x["ueberlauf"], nadel=x["nadel"],
                  von=schritte[x["bloecke"][0]]["datum"] if x["bloecke"] else None,
                  bis=schritte[x["bloecke"][-1]]["datum"] if x["bloecke"] else None,
@@ -781,13 +920,14 @@ def plan(con, lid, kid, gid, sid, jetzt=None):
                        "ueberlauf": sum(t["ueberlauf"] for t in ts)})
     offen = [b for b in bloecke if b["vergangen"] and b["thema_id"] and not b["ist"] and b["art"] != "vertreten"]
     geteilt = sum(1 for x in schritte if len(x["bloecke"]) > 1)
-    spuren = sorted({b["lernfeld_id"] for b in bloecke if b["lernfeld_id"]})
+    spuren = sorted({b["lernfeld_id"] for b in bloecke if b["lernfeld_id"] and not b["spur_id"]})
     kl = con.execute("SELECT beginn, ende FROM klasse WHERE id = ?", (kid,)).fetchone()
     klasse_zeitraum = {"beginn": kl["beginn"] if kl["beginn"] and kl["beginn"] > sj["beginn"] else None,
                        "ende": kl["ende"] if kl["ende"] and kl["ende"] < sj["ende"] else None}
     return {"schuljahr": sj, "klasse_zeitraum": klasse_zeitraum, "themen": themen, "bloecke": bloecke, "weg": weg, "wochen": wochen,
             "ferien": ferienabschnitte(kal.frei, von, bis),
             "lernfelder": list(lf.values()), "spuren": [lf.get(s, {"id": s, "nummer": "?"}) for s in spuren], "bilanz": bilanz,
+            "freie_spuren": frei_spuren,
             "summe": {"bloecke": len(schritte), "verplant": sum(t["zugeteilt"] for t in themen),
                       "bedarf": sum(t["bedarf"] for t in themen), "ueberlauf": sum(t["ueberlauf"] for t in themen),
                       "frei": sum(1 for x in schritte if x["thema_id"] is None), "geteilt": geteilt,

@@ -42,6 +42,16 @@ class Fliessen(unittest.TestCase):
         # LF 7 hat eigene Bloecke; LF 9 hat keine und fliesst in die Bloecke ohne Lernfeld
         self.assertEqual([b[0] for b in belegung], [2, 2, 1, 1])
 
+    def test_freie_spur_geht_vor_und_der_rest_rueckt_nach(self):
+        bloecke = self.bl(6, lf=7)
+        for i in (1, 3):
+            bloecke[i]["spur_id"] = 5
+        themen = [self.th(1, 2, lf=7), self.th(2, 2, lf=7), dict(self.th(3, 2), spur_id=5)]
+        belegung, info = planung.fliessen(themen, bloecke)
+        # Bloecke 2 und 4 gehoeren der freien Spur; die LF-7-Folge rueckt nahtlos nach
+        self.assertEqual([b[0] for b in belegung], [1, 3, 1, 3, 2, 2])
+        self.assertEqual(info[2]["ueberlauf"], 0)
+
 
 class MitPlanung(unittest.TestCase):
     def setUp(self):
@@ -131,6 +141,61 @@ class Planung(MitPlanung):
         self.assertEqual([(t["titel"], t["von"], t["bis"]) for t in p["themen"]],
                          [("LF7 Thema", "2026-11-16", "2026-11-23"), ("LF9 Thema", "2026-11-20", "2026-12-04")])
         self.assertEqual([s["nummer"] for s in p["spuren"]], ["LF 9"])
+
+    def test_freie_spur_mit_zeitraum(self):
+        # Bloecke: Mo 16., Fr 20., Mo 23., Mo 30., Fr 4., Mo 7., Fr 11. (27.11. Brueckentag)
+        planung.thema_speichern(self.con, self.lid, self.strang(titel="A", bloecke=2))
+        planung.thema_speichern(self.con, self.lid, self.strang(titel="B", bloecke=3))
+        sp = planung.spur_speichern(self.con, self.lid, self.strang(name="Projekt", wochentage=[5], von="2026-11-20", bis="2026-12-04"))
+        planung.thema_speichern(self.con, self.lid, self.strang(titel="Projektarbeit", bloecke=2, spur_id=sp))
+        p = self.plan()
+        self.assertEqual([(t["titel"], t["von"], t["bis"], t["ueberlauf"]) for t in p["themen"]],
+                         [("A", "2026-11-16", "2026-11-23", 0), ("B", "2026-11-30", "2026-12-11", 0),
+                          ("Projektarbeit", "2026-11-20", "2026-12-04", 0)])
+        self.assertEqual(p["themen"][2]["spur"], "Projekt")
+        self.assertEqual((p["freie_spuren"][0]["bloecke"], p["freie_spuren"][0]["themen"]), (2, 1))
+        # Zusatzstunde an einem Spur-Tag gehoert der Spur
+        stundenplan.aenderung_anlegen(self.con, self.lid, {"art": "zusatz", "datum": "2026-11-20", "beginn": "09:30", "klasse_id": self.k24})
+        p = self.plan()
+        self.assertEqual(p["themen"][2]["bis"], "2026-11-20")
+        self.assertEqual(p["themen"][1]["bis"], "2026-12-07")             # B bekommt den Fr 4. wieder
+        # Ueberschneidung wird abgelehnt, ein anderer Zeitraum nicht
+        with self.assertRaises(planung.PlanungFehler):
+            planung.spur_speichern(self.con, self.lid, self.strang(name="X", wochentage=[1, 5], woche="A", von="2026-12-01"))
+        planung.spur_speichern(self.con, self.lid, self.strang(name="Y", wochentage=[5], von="2026-12-05"))
+        with self.assertRaises(planung.PlanungFehler):
+            planung.spur_speichern(self.con, self.lid, self.strang(name="Z", wochentage=[5], von="2026-12-10", bis="2026-12-01"))
+        # Aendern ohne spur_id laesst die Spur stehen; Spur entfernen: das Thema fliesst wieder normal
+        tid = p["themen"][2]["id"]
+        planung.thema_speichern(self.con, self.lid, {"titel": "Projektarbeit", "bloecke": 2}, tid)
+        self.assertEqual(self.plan()["themen"][2]["spur"], "Projekt")
+        planung.spur_loeschen(self.con, self.lid, sp)
+        p = self.plan()   # mit der Zusatzstunde: A 16./20., B 20./23./30., dann Projektarbeit (Spur Y ohne Themen sperrt nichts)
+        self.assertEqual((p["themen"][2]["spur_id"], p["themen"][2]["von"]), (None, "2026-12-04"))
+
+    def test_leere_spur_bloecke_gehen_an_die_normale_folge(self):
+        planung.thema_speichern(self.con, self.lid, self.strang(titel="Normal", bloecke=5))
+        sp = planung.spur_speichern(self.con, self.lid, self.strang(name="Projekt", wochentage=[5]))
+        tid = planung.thema_speichern(self.con, self.lid, self.strang(titel="Projekt", bloecke=1, spur_id=sp))
+        p = self.plan()   # Projekt nur Fr 20.; die anderen Freitage nutzt die normale Folge
+        self.assertEqual([(t["von"], t["bis"]) for t in p["themen"]], [("2026-11-16", "2026-12-07"), ("2026-11-20", "2026-11-20")])
+        self.assertEqual(p["summe"]["frei"], 1)
+        # Ist "braucht 1 Block mehr": die Spur holt sich den naechsten Freitag zurueck, die normale Folge rueckt nach
+        with db.transaktion(self.con):
+            self.con.execute("INSERT INTO ist (lehrkraft_id, datum, beginn, klasse_id, thema_id, stand, geaendert) "
+                             "VALUES (?, '2026-11-20', '07:45', ?, ?, 'mehr', '2026-11-20T10:00:00')", (self.lid, self.k24, tid))
+        p = self.plan()
+        self.assertEqual([(t["von"], t["bis"]) for t in p["themen"]], [("2026-11-16", "2026-12-11"), ("2026-11-20", "2026-12-04")])
+
+    def test_freie_spur_nur_b_woche(self):
+        # B-Wochen (KW gerade): Fr 27.11. ist frei, also nur Fr 11.12.
+        sp = planung.spur_speichern(self.con, self.lid, self.strang(name="Transistoren", wochentage=[5], woche="B"))
+        planung.thema_speichern(self.con, self.lid, self.strang(titel="Transistoren", bloecke=2, spur_id=sp))
+        p = self.plan()
+        self.assertEqual((p["themen"][0]["von"], p["themen"][0]["ueberlauf"]), ("2026-12-11", 1))
+        anderer = grunddaten.klasse_speichern(self.con, {"name": "BSMT 25a", "bildungsgang_id": self.bs})
+        with self.assertRaises(planung.PlanungFehler):   # Spur einer anderen Klasse
+            planung.thema_speichern(self.con, self.lid, {"klasse_id": anderer, "schuljahr_id": self.sj, "titel": "x", "spur_id": sp})
 
     def test_ausschulung_und_spaeter_beginn(self):
         planung.thema_speichern(self.con, self.lid, self.strang(titel="Lang", bloecke=6))
