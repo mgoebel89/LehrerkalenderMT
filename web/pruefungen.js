@@ -1114,7 +1114,22 @@ const Pruefungen = (() => {
         const roh = await f.arrayBuffer();
         let text;
         try { text = new TextDecoder('utf-8', { fatal: true }).decode(roh); } catch (e) { text = new TextDecoder('windows-1252').decode(roh); }
-        const r = await L.api('POST', '/api/schueler/moodle', { klasse_id: listeKlasse, text });
+        let r = await L.api('POST', '/api/schueler/moodle', { klasse_id: listeKlasse, text });
+        if (r.frage) {
+          // Klasse heisst in der Datei anders (z. B. WebUntis "BSMT 26 a" statt "MT26a"): nachfragen, erst bei Ja einschreiben
+          const wahl = el('select', {}, r.klassen.map(k => el('option', { value: k, text: k, selected: k === (r.vorschlag || r.klassen[0]) ? true : null })));
+          const ja = await L.dialog({
+            titel: 'Richtige Klasse?', knopf: 'Ja, einschreiben', abbrechen: 'Abbrechen',
+            inhalt: el('div', { class: 'stapel', style: 'gap:10px' },
+              el('p', {}, 'Im Kalender heißt die Klasse ', el('b', { text: r.klasse }), '. In der Datei steht ',
+                r.klassen.length === 1 ? el('b', { text: r.klassen[0] }) : 'keine Klasse mit genau diesem Namen', '.'),
+              r.klassen.length > 1 ? L.feld('Welche Klasse aus der Datei ist ' + r.klasse + '?', wahl) : null,
+              el('p', { text: 'Bist du sicher, dass das die richtige Klasse ist? Bei „Ja“ werden ihre Schüler in ' + r.klasse + ' eingeschrieben.' })),
+            speichern: () => L.api('POST', '/api/schueler/moodle', { klasse_id: listeKlasse, text, klasse_in_datei: wahl.value }),
+          });
+          if (!ja) { datei.value = ''; return; }
+          r = ja;
+        }
         L.meldung(r.neu.length + ' neu, ' + r.vorhanden.length + ' schon vorhanden' + (r.andere_klasse ? ', ' + r.andere_klasse + ' aus anderen Klassen übersprungen' : '')
           + (r.ausgetreten.length ? ', ' + r.ausgetreten.length + ' laut WebUntis ausgetreten (jetzt nicht mehr in der Klasse)' : '')
           + (r.austritt_geplant.length ? ', ' + r.austritt_geplant.length + ' mit festem Austrittsdatum' : '')

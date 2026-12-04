@@ -1040,8 +1040,10 @@ def _schueler_schritt(art, funktion):
 def api_moodle_csv(h, con, daten):
     k = h.konto(con)
     with db.transaktion(con):
-        r = schuelerliste.csv_einlesen(con, k["id"], _ganzzahl(daten.get("klasse_id")), daten.get("text"))
-        db.protokoll(con, k["kuerzel"], "schueler_eingelesen", klasse_id=daten.get("klasse_id"), neu=len(r["neu"]))
+        r = schuelerliste.csv_einlesen(con, k["id"], _ganzzahl(daten.get("klasse_id")), daten.get("text"),
+                                       klasse_in_datei=daten.get("klasse_in_datei") or None)
+        if not r.get("frage"):
+            db.protokoll(con, k["kuerzel"], "schueler_eingelesen", klasse_id=daten.get("klasse_id"), neu=len(r["neu"]))
     h.antwort(200, r)
 
 
