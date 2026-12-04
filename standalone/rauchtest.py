@@ -38,6 +38,11 @@ def main():
             seite = r.read().decode("utf-8")
         if "aw-app.js" not in seite:
             sys.exit("Die Seite fehlt im Paket.")
+        for bild in ("aw-webuntis-klassenliste.png", "aw-webuntis-unterricht.png", "aw-webuntis-abwesenheiten.png"):
+            anfrage = urllib.request.Request("http://127.0.0.1:%d/static/%s" % (PORT, bild), headers={"Cookie": "aw_zugang=" + zugang})
+            with urllib.request.urlopen(anfrage, timeout=5) as r:
+                if not r.read(8).startswith(b"\x89PNG"):
+                    sys.exit("Bild %s fehlt im Paket." % bild)
         print("ok:", antwort["name"], stand["version"])
     finally:
         p.terminate()

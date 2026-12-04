@@ -648,9 +648,26 @@ thead .aw-summe { white-space: normal !important; font-size: .85em; line-height:
 .aw-schritt.dran .aw-nr { background: var(--blau); color: #fff; border-color: var(--blau); }
 .aw-schritt.fertig .aw-nr { background: var(--gruen); color: #fff; border-color: var(--gruen); }
 .aw-ok { color: #4b6a00; font-weight: 600; }
-.aw-anleitung { display: grid; gap: 4px; background: var(--karte); border: 1px solid var(--linie); border-radius: var(--r); padding: 8px 12px; font-size: .92em; }
-.aw-anleitung ol { margin: 0; padding-left: 1.3em; display: grid; gap: 2px; }
-.aw-schritte.kompakt .aw-schritt { padding: 8px 12px; }
+.aw-schritt.auf { box-shadow: 0 0 0 2px var(--blau-mittel); }
+.aw-anleitung { display: grid; grid-template-columns: minmax(260px, 2fr) minmax(0, 3fr); gap: 18px; align-items: start; background: var(--karte);
+  border: 2px solid var(--blau); border-radius: var(--ecke) 6px 6px 6px; padding: 14px 16px; }
+.aw-anleitung-text { display: grid; gap: 10px; align-content: start; }
+.aw-wege { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.aw-wege li { display: flex; gap: 10px; align-items: flex-start; }
+.aw-marken { display: inline-flex; gap: 3px; flex: none; min-width: 50px; }
+.aw-marke { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #e2001a; color: #fff;
+  font-weight: 700; font-size: .78rem; box-shadow: 0 0 0 2px #fff, 0 0 0 3px #e2001a; margin: 1px 2px 0 1px; }
+.aw-wichtig-klein { display: flex; gap: 6px; align-items: center; color: #6b4500; font-weight: 600; font-size: .9em; }
+.aw-wichtig-klein .symbol { width: 16px; height: 16px; fill: #b07000; flex: none; }
+.aw-bild { position: relative; display: block; padding: 0; border: 1px solid var(--linie-stark); border-radius: var(--r); background: var(--karte);
+  overflow: hidden; cursor: zoom-in; min-height: 0; width: 100%; }
+.aw-bild img { display: block; width: 100%; height: auto; }
+.aw-bild:hover { border-color: var(--blau); }
+.aw-lupe { position: absolute; right: 8px; bottom: 8px; display: inline-flex; gap: 4px; align-items: center; background: rgba(29, 36, 51, .78);
+  color: #fff; font-size: .8rem; padding: 3px 8px; border-radius: 999px; }
+.aw-lupe .symbol { width: 14px; height: 14px; fill: #fff; }
+dialog.breit:has(.aw-bild-gross) { width: min(1500px, calc(100vw - 24px)); }
+.aw-bild-gross { display: block; width: 100%; height: auto; border: 1px solid var(--linie); border-radius: var(--r); }
 .aw-klassenwahl { display: grid; gap: 6px; max-height: 50vh; overflow: auto; }
 .aw-klassenwahl label { flex-wrap: nowrap; cursor: pointer; }
 .aw-klassenwahl input { width: auto; margin: 0; }
@@ -660,6 +677,7 @@ thead .aw-summe { white-space: normal !important; font-size: .85em; line-height:
 .aw-ziehen span { font-size: .95rem; font-weight: 400; color: var(--leise); }
 @media (max-width: 900px) {
   .aw-schritte { grid-template-columns: minmax(0, 1fr); }
+  .aw-anleitung { grid-template-columns: minmax(0, 1fr); }
   .aw-schritt.spaeter .aw-schritt-inhalt > .klein { display: none; }
 }
 .aw-wichtig { display: flex; gap: 8px; align-items: center; background: #fdf1dc !important; border-color: var(--gelb) !important; color: #6b4500; font-weight: 600; }

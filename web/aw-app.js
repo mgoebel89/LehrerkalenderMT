@@ -13,29 +13,33 @@ const AW = (() => {
   let aktuell = null;        // {A, K}: was gerade angezeigt wird
   let offen = null;          // in der fertigen Fuehrung aufgeklappter Schritt
 
-  // Wege in WebUntis (Stand WebUntis 2026/27). wichtig: steht hervorgehoben ueber den Schritten.
+  // Wege in WebUntis (Stand WebUntis 2026/27). wege: [Nummern im Bildschirmfoto, Text]; bild: web/aw-webuntis-*.png
+  // (Bildschirmfotos ohne Namen, die roten Nummern entsprechen den Schritten).
   const SCHRITTE = [
     { id: 'schueler', titel: 'Klassenliste', datei: 'CSV-Datei', accept: '.csv,.txt,text/csv,text/plain',
       wozu: 'Legt die Klasse mit allen Schüler*innen an. Nur Name, Vorname und Klasse werden übernommen.',
-      wege: ['Stammdaten → Schüler*innen öffnen.',
-        'Oben bei „Klasse“ die Klasse wählen.',
-        'Bei „Schuljahr“ „Aktuelles Schuljahr“ einstellen.',
-        'Unten „Berichte“ → CSV wählen und die Datei speichern.'],
+      bild: 'aw-webuntis-klassenliste.png',
+      wege: [[[1, 2], 'Stammdaten → Schüler*innen öffnen.'],
+        [[3], 'Oben bei „Klasse“ die Klasse wählen.'],
+        [[4], 'Bei „Schuljahr“ „Aktuelles Schuljahr“ einstellen.'],
+        [[5], 'Unten „Berichte“ → CSV wählen und die Datei speichern.']],
       tipp: 'Mehrere Klassen in einer Datei gehen auch: Beim Einlesen wählst du die Klassen aus.' },
     { id: 'unterricht', titel: 'Unterrichtstage', datei: 'PDF (Lesson_….pdf)', accept: '.pdf,.csv,.txt,application/pdf,text/csv,text/plain',
       wozu: 'Daraus entstehen die Spalten der Liste: jeder Tag, an dem die Klasse Unterricht hat, mit Beginn und Ende.',
-      wege: ['Unterricht → Klasse öffnen.',
-        'Oben bei „Klassen“ die Klasse wählen.',
-        'Bei „Zeitraum“ „Aktuelles Schuljahr“ einstellen.',
-        'Unten „Bericht“ anklicken, PDF wählen und die Datei speichern.'],
+      bild: 'aw-webuntis-unterricht.png',
+      wege: [[[1, 2], 'Unterricht → Klasse öffnen.'],
+        [[3], 'Oben bei „Klassen“ die Klasse wählen.'],
+        [[4], 'Bei „Zeitraum“ „Aktuelles Schuljahr“ einstellen.'],
+        [[5], 'Unten „Bericht“ anklicken, PDF wählen und die Datei speichern.']],
       tipp: 'Nur nötig, wenn sich der Stundenplan ändert – z. B. einmal pro Halbjahr.' },
     { id: 'abwesenheiten', titel: 'Abwesenheiten', datei: 'CSV (AbsenceList_….csv)', accept: '.csv,.txt,text/csv,text/plain',
       wozu: 'Die Fehlzeiten mit Grund und Status (entschuldigt, nicht entschuldigt, offen).',
-      wege: ['Klassenbuch → Abwesenheiten öffnen.',
-        'Oben bei „Klasse“ die Klasse wählen.',
-        'Bei „Zeitraum“ „Aktuelles Schuljahr“ einstellen.',
-        'Bei „Status“ „- Alle -“ lassen.',
-        'Unten „Berichte“ → CSV wählen und die Datei speichern.'],
+      bild: 'aw-webuntis-abwesenheiten.png',
+      wege: [[[1, 2], 'Klassenbuch → Abwesenheiten öffnen.'],
+        [[3], 'Oben bei „Klasse“ die Klasse wählen.'],
+        [[4], 'Bei „Zeitraum“ „Aktuelles Schuljahr“ einstellen.'],
+        [[5], 'Bei „Status“ „- Alle -“ lassen.'],
+        [[6], 'Unten „Berichte“ → CSV wählen und die Datei speichern.']],
       tipp: 'Für einen neuen Stand einfach wieder exportieren und einlesen: Der Zeitraum wird ersetzt.' },
   ];
   const WICHTIG = 'Wichtig: Bei allen drei Exporten in WebUntis als Zeitraum bzw. Schuljahr „Aktuelles Schuljahr“ einstellen.';
@@ -143,42 +147,57 @@ const AW = (() => {
     };
   }
 
-  function anleitung(s) {
+  const nummer = n => el('span', { class: 'aw-marke', 'aria-hidden': 'true', text: String(n) });
+
+  function bildGross(s) {
+    L.dialog({ titel: s.titel + ' in WebUntis', knopf: null, abbrechen: 'Schließen', breit: true,
+      inhalt: el('img', { class: 'aw-bild-gross', src: '/static/' + s.bild, alt: 'Bildschirmfoto aus WebUntis: ' + s.titel + ' exportieren' }) });
+  }
+
+  // Anleitung zu einem Schritt: nummerierte Wege wie im Bildschirmfoto, daneben das Bild (Klick vergroessert)
+  function anleitung(s, i, jetzt) {
     return el('div', { class: 'aw-anleitung' },
-      el('b', { text: 'So geht’s in WebUntis (für das ganze Schuljahr):' }),
-      el('ol', {}, s.wege.map(w => el('li', { text: w }))),
-      el('p', { class: 'leise klein', text: s.tipp }));
+      el('div', { class: 'aw-anleitung-text' },
+        el('h3', { text: 'Schritt ' + (i + 1) + ': ' + s.titel + ' aus WebUntis' }),
+        el('ol', { class: 'aw-wege' }, s.wege.map(([nr, text]) => el('li', {}, el('span', { class: 'aw-marken' }, nr.map(nummer)), el('span', { text })))),
+        el('p', { class: 'aw-wichtig-klein' }, L.symbol('warnung'), 'Immer „Aktuelles Schuljahr“ einstellen.'),
+        el('p', { class: 'leise klein', text: s.tipp }),
+        el('div', { class: 'zeile' },
+          el('button', { type: 'button', class: jetzt ? 'haupt' : null, onclick: () => waehlen(s.accept, s.id) }, L.symbol('hoch'), jetzt ? 'Datei wählen …' : 'Neu einlesen …'),
+          el('span', { class: 'leise klein', text: 'oder die Datei einfach in dieses Fenster ziehen' }))),
+      el('button', { type: 'button', class: 'aw-bild', title: 'Bild vergrößern', onclick: () => bildGross(s) },
+        el('img', { src: '/static/' + s.bild, alt: 'Bildschirmfoto aus WebUntis: ' + s.titel + ' exportieren', loading: 'lazy' }),
+        el('span', { class: 'aw-lupe' }, L.symbol('auge'), 'vergrößern')));
   }
 
   function fuehrungKarte(A) {
     const st = status(A);
     const dran = SCHRITTE.findIndex(s => !st[s.id]);
     const fertig = dran < 0;
+    const zeigen = fertig ? SCHRITTE.findIndex(s => s.id === offen) : dran;   // Schritt mit ausfuehrlicher Anleitung
     const kopf = el('div', { class: 'zeile' },
       el('h2', { class: 'dreieck', text: fertig ? 'Alles eingelesen' : A ? 'In drei Schritten zur Liste von ' + A.klasse.name : 'In drei Schritten zur Abwesenheitsliste' }),
       A ? el('span', { class: 'rechts' }, el('button', { type: 'button', class: 'leicht klein', onclick: () => fuehrungSetzen(false) }, 'Anleitung ausblenden')) : null);
-    const schritte = el('ol', { class: 'aw-schritte' + (fertig ? ' kompakt' : '') }, SCHRITTE.map((s, i) => {
+    const schritte = el('ol', { class: 'aw-schritte' }, SCHRITTE.map((s, i) => {
       const ok = !!st[s.id];
       const jetzt = i === dran;
-      const auf = jetzt || (fertig && offen === s.id);
-      return el('li', { class: 'aw-schritt' + (ok ? ' fertig' : '') + (jetzt ? ' dran' : '') + (!ok && !jetzt ? ' spaeter' : '') },
+      const auf = i === zeigen;
+      return el('li', { class: 'aw-schritt' + (ok ? ' fertig' : '') + (jetzt ? ' dran' : '') + (!ok && !jetzt ? ' spaeter' : '') + (auf ? ' auf' : '') },
         el('div', { class: 'aw-nr', 'aria-hidden': 'true', text: ok ? '✓' : String(i + 1) }),
         el('div', { class: 'aw-schritt-inhalt' },
           el('div', {}, el('b', { text: (i + 1) + '. ' + s.titel }), ' ', el('span', { class: 'leise klein', text: s.datei })),
           ok ? el('div', { class: 'aw-ok klein', text: st[s.id] }) : el('div', { class: 'klein', text: s.wozu }),
-          auf ? anleitung(s) : null,
-          el('div', { class: 'zeile' },
-            jetzt ? el('button', { type: 'button', class: 'haupt', onclick: () => waehlen(s.accept, s.id) }, L.symbol('hoch'), 'Datei wählen …') : null,
-            ok ? el('button', { type: 'button', class: 'klein', onclick: () => waehlen(s.accept, s.id) }, L.symbol('hoch'), 'Neu einlesen') : null,
-            ok ? el('button', { type: 'button', class: 'leicht klein', 'aria-expanded': auf ? 'true' : 'false',
-              onclick: () => { offen = auf ? null : s.id; laden(); } }, auf ? 'Anleitung zu' : 'So geht’s') : null,
-            jetzt ? el('span', { class: 'leise klein', text: 'oder die Datei einfach in dieses Fenster ziehen' }) : null)));
+          ok ? el('div', { class: 'zeile' },
+            el('button', { type: 'button', class: 'klein', onclick: () => waehlen(s.accept, s.id) }, L.symbol('hoch'), 'Neu einlesen'),
+            fertig ? el('button', { type: 'button', class: 'leicht klein', 'aria-expanded': auf ? 'true' : 'false',
+              onclick: () => { offen = auf ? null : s.id; laden(); } }, auf ? 'Anleitung zu' : 'So geht’s') : null) : null));
     }));
     return el('section', { class: 'karte aw-fuehrung', 'aria-label': 'Anleitung' }, kopf,
       fertig ? el('p', { class: 'leise klein', text: 'Für einen neuen Stand die Abwesenheiten in WebUntis wieder exportieren und hier einlesen – oder die Datei einfach ins Fenster ziehen.' })
         : [el('p', { class: 'leise klein', text: 'Die Daten kommen aus drei Exporten in WebUntis. Sie bleiben nur auf diesem Rechner. Die Anwesenheit wird weiter in WebUntis geführt.' }),
           el('div', { class: 'banner warnung klein aw-wichtig' }, L.symbol('warnung'), el('span', { text: WICHTIG }))],
-      schritte);
+      schritte,
+      zeigen >= 0 ? anleitung(SCHRITTE[zeigen], zeigen, zeigen === dran) : null);
   }
 
   async function fuehrungSetzen(an) {

@@ -1,7 +1,7 @@
 # Baut das Programm "Abwesenheiten (WebUntis)" fuer Windows, macOS und Linux (standalone/README.md).
 # Pull Request: nur bauen und pruefen (Dateien beim Lauf unter "Actions").
-# main (bzw. "Run workflow" auf main): zusaetzlich Download-Release "abwesenheiten-v<VERSION>" anlegen oder dessen
-# Dateien ersetzen; es ist das neueste Release, die festen Links in standalone/README.md zeigen darauf.
+# main bzw. "Run workflow": zusaetzlich Download-Release "abwesenheiten-v<VERSION>" (Tag auf dem Stand von main) anlegen
+# und jede fertige Datei sofort hineinlegen bzw. ersetzen; die festen Links in standalone/README.md zeigen darauf.
 name: Abwesenheiten-Programm
 
 on:
@@ -42,6 +42,8 @@ jobs:
           - os: ubuntu-22.04
             name: Abwesenheiten-Linux
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -66,30 +68,25 @@ jobs:
         with:
           name: ${{ matrix.name }}
           path: dist/*
-
-  veroeffentlichen:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: bauen
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: pakete
-      - name: Download-Release
+      # Jedes System legt seine Datei sofort ins Release, ohne auf die anderen zu warten (macOS-Rechner sind bei
+      # GitHub oft knapp). Nur auf main bzw. bei "Run workflow", nie bei Pull Requests.
+      - name: Ins Download-Release legen
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(python3 -c "import re; print(re.search(r'VERSION = \"(.+?)\"', open('app/__init__.py').read()).group(1))")
+          version=$(python -c "import app; print(app.VERSION)")
           tag="abwesenheiten-v$version"
-          mv pakete/Abwesenheiten-Windows/Abwesenheiten.exe pakete/Abwesenheiten-Windows.exe
-          dateien="pakete/Abwesenheiten-Windows.exe pakete/Abwesenheiten-macOS/Abwesenheiten-macOS.tar.gz pakete/Abwesenheiten-Linux/Abwesenheiten-Linux.tar.gz"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" $dateien --clobber
-            gh release edit "$tag" --notes-file standalone/DOWNLOAD.md --latest
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp dist/Abwesenheiten.exe dist/Abwesenheiten-Windows.exe
+            datei=dist/Abwesenheiten-Windows.exe
           else
-            gh release create "$tag" $dateien --target "$GITHUB_SHA" --title "Abwesenheiten (WebUntis) $version" \
-              --notes-file standalone/DOWNLOAD.md --latest
+            datei=dist/${{ matrix.name }}.tar.gz
           fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            ziel=$(gh api "repos/${{ github.repository }}/commits/main" --jq .sha)
+            gh release create "$tag" --target "$ziel" --title "Abwesenheiten (WebUntis) $version" \
+              --notes-file standalone/DOWNLOAD.md --latest || sleep 5   # gleichzeitig angelegt: dann nur hochladen
+          fi
+          gh release upload "$tag" "$datei" --clobber

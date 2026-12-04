@@ -31,7 +31,8 @@ den Browser erneut.
 ## Die Anleitung im Programm
 
 Beim ersten Start führt das Programm Schritt für Schritt durch die drei Exporte: Der aktuelle Schritt ist blau
-markiert, mit kurzer Beschreibung, wo es in WebUntis steht, und dem Knopf **Datei wählen …**. Erledigte Schritte
+markiert, darunter steht, wo es in WebUntis zu finden ist – mit einem Bildschirmfoto, dessen rote Nummern den
+Schritten entsprechen (Klick vergrößert), und dem Knopf **Datei wählen …**. Erledigte Schritte
 bekommen einen grünen Haken. Die Anleitung lässt sich mit **Anleitung ausblenden** abschalten und über den Knopf
 **Anleitung** oben rechts jederzeit wieder einblenden; die Einstellung bleibt gespeichert.
 
@@ -48,18 +49,24 @@ erkennt selbst, ob es die Klassenliste, die Unterrichtstage oder die Abwesenheit
    2. oben bei **Klasse** die Klasse wählen
    3. bei **Schuljahr** „Aktuelles Schuljahr“ einstellen
    4. unten **Berichte** → CSV, Datei speichern
+
+   ![Klassenliste in WebUntis](../web/aw-webuntis-klassenliste.png)
 2. **Unterrichtstage (PDF, Datei `Lesson_….pdf`)** – daraus entstehen die Spalten: jeder Tag mit Unterricht, mit
    Beginn und Ende. Nur nötig, wenn sich der Stundenplan ändert.
    1. **Unterricht → Klasse**
    2. oben bei **Klassen** die Klasse wählen
    3. bei **Zeitraum** „Aktuelles Schuljahr“ einstellen
    4. unten **Bericht** → PDF, Datei speichern
+
+   ![Unterrichtstage in WebUntis](../web/aw-webuntis-unterricht.png)
 3. **Abwesenheiten (CSV, Datei `AbsenceList_….csv`)** – Fehlzeiten mit Grund und Status. Für einen neuen Stand
    einfach erneut exportieren und einlesen: Der Zeitraum wird ersetzt.
    1. **Klassenbuch → Abwesenheiten**
    2. oben bei **Klasse** die Klasse wählen
    3. bei **Zeitraum** „Aktuelles Schuljahr“ einstellen, bei **Status** „- Alle -“ lassen
    4. unten **Berichte** → CSV, Datei speichern
+
+   ![Abwesenheiten in WebUntis](../web/aw-webuntis-abwesenheiten.png)
 
 Danach: Tabelle mit allen Schultagen, Kürzeln und Farben (entschuldigt grün, Verspätung gelb, nicht entschuldigt rot,
 offen „|“), Kommentare beim Darüberfahren, PDF-Bericht (A4 quer) über den Knopf **PDF**.
@@ -79,8 +86,8 @@ und Webseiten im Browser kommen nicht an die Daten.
 
 Die Programmdateien baut GitHub Actions (`.github/workflows/abwesenheiten.yml`) auf Windows, macOS und Linux,
 testet sie und startet sie einmal zur Probe. Bei einem Pull Request liegen die Dateien nur beim Lauf unter **Actions**;
-nach jeder Änderung auf `main` (oder **Actions → Abwesenheiten-Programm → Run workflow** auf `main`) wird das
-Release `abwesenheiten-v<Version>` angelegt bzw. seine Dateien ersetzt und als neuestes Release markiert – darauf
+nach jeder Änderung auf `main` (oder über **Actions → Abwesenheiten-Programm → Run workflow**) wird das
+Release `abwesenheiten-v<Version>` angelegt; jedes System legt seine Datei hinein, sobald sie fertig ist – darauf
 zeigen die festen Links unter „Download“. Text der Release-Seite: `standalone/DOWNLOAD.md`.
 
 Von Hand (auf dem jeweiligen Zielsystem, im Repo-Ordner):

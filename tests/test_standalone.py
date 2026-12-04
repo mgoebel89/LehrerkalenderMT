@@ -157,6 +157,9 @@ class Server(unittest.TestCase):
 
     def test_nur_freigegebene_dateien(self):
         self.assertEqual(self.anfrage("GET", "/static/abwesenheiten.js")[0], 200)
+        for bild in ("aw-webuntis-klassenliste.png", "aw-webuntis-unterricht.png", "aw-webuntis-abwesenheiten.png"):
+            status, _, _, inhalt = self.anfrage("GET", "/static/" + bild)
+            self.assertEqual((status, inhalt[:4]), (200, b"\x89PNG"), bild)
         self.assertEqual(self.anfrage("GET", "/static/app.js")[0], 404)
         self.assertEqual(self.anfrage("GET", "/static/../app/db.py")[0], 404)
 

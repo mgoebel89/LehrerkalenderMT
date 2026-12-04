@@ -40,7 +40,8 @@ PORT = 47811
 COOKIE = "aw_zugang"
 KOPF = "X-Lehrerkalender"
 MAX_BODY = 16 * 1024 * 1024
-DATEIEN = {"aw-app.js", "gemeinsam.js", "abwesenheiten.js", "stil.css", "symbol.svg", "symbol-192.png"}
+DATEIEN = {"aw-app.js", "gemeinsam.js", "abwesenheiten.js", "stil.css", "symbol.svg", "symbol-192.png",
+           "aw-webuntis-klassenliste.png", "aw-webuntis-unterricht.png", "aw-webuntis-abwesenheiten.png"}
 CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 FEHLER = (abwesenheiten.AbwesenheitFehler, schuelerliste.SchuelerFehler, grunddaten.GrunddatenFehler, konten.KontoFehler)
