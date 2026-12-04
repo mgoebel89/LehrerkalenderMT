@@ -1106,12 +1106,17 @@ const Pruefungen = (() => {
     const auswahl = el('select', { 'aria-label': 'Klasse', style: 'width:auto', onchange: () => { listeKlasse = Number(auswahl.value); schuelerZeigen(); } },
       meine.length ? el('optgroup', { label: 'Meine Klassen' }, meine.map(option)) : null,
       weitere.length ? el('optgroup', { label: meine.length ? 'Weitere Klassen' : 'Klassen' }, weitere.map(option)) : null);
-    const datei = el('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: async () => {
+    const datei = el('input', { type: 'file', accept: '.csv,.txt,text/csv,text/plain', hidden: true, onchange: async () => {
       const f = datei.files[0];
       if (!f) return;
       try {
-        const r = await L.api('POST', '/api/schueler/moodle', { klasse_id: listeKlasse, text: await f.text() });
-        L.meldung(r.neu.length + ' neu, ' + r.vorhanden.length + ' schon vorhanden' + (r.leer ? ', ' + r.leer + ' Zeilen ohne Namen' : '') + '.');
+        // WebUntis exportiert je nach Einstellung in UTF-8 oder im Windows-Zeichensatz: Umlaute in beiden Faellen richtig lesen
+        const roh = await f.arrayBuffer();
+        let text;
+        try { text = new TextDecoder('utf-8', { fatal: true }).decode(roh); } catch (e) { text = new TextDecoder('windows-1252').decode(roh); }
+        const r = await L.api('POST', '/api/schueler/moodle', { klasse_id: listeKlasse, text });
+        L.meldung(r.neu.length + ' neu, ' + r.vorhanden.length + ' schon vorhanden' + (r.andere_klasse ? ', ' + r.andere_klasse + ' aus anderen Klassen übersprungen' : '')
+          + (r.ausgetreten ? ', ' + r.ausgetreten + ' ausgetreten' : '') + (r.leer ? ', ' + r.leer + ' Zeilen ohne Namen' : '') + '.');
         schuelerZeigen();
       } catch (e) { L.meldung(e.message, true); }
       datei.value = '';
@@ -1135,9 +1140,9 @@ const Pruefungen = (() => {
         el('span', { class: 'rechts' }, ansicht, datei,
           el('button', { type: 'button', title: 'Alle Schüler der Klasse mit Foto zum Ausdrucken', onclick: () => L.ansehen('/api/schueler/fotoliste.pdf?klasse=' + listeKlasse).catch(e => L.meldung(e.message, true)) }, L.symbol('formular'), 'Fotoliste'),
           el('button', { type: 'button', title: 'Fotos aus einer Fotoliste (PDF) übernehmen, z. B. aus einem Schulprogramm', onclick: () => Fotos.importieren(listeKlasse, schuelerZeigen) }, L.symbol('fotos'), 'Fotoliste einlesen'),
-          el('button', { type: 'button', onclick: () => datei.click() }, L.symbol('hoch'), 'Moodle-CSV einlesen'),
+          el('button', { type: 'button', title: 'Teilnehmerliste aus Moodle oder Schülerexport aus WebUntis (CSV)', onclick: () => datei.click() }, L.symbol('hoch'), 'CSV einlesen (Moodle/WebUntis)'),
           el('button', { type: 'button', class: 'haupt', onclick: () => schuelerDialog(null, gruppen) }, L.symbol('plus'), 'Schüler'))),
-      el('p', { class: 'leise klein', text: 'Rechtsklick auf einen Schüler (am Tablet: lange tippen) öffnet ein Menü, z. B. „Beobachtung notieren“. Die Liste ist für alle Lehrkräfte dieser Klasse dieselbe: Namen, E-Mail und „in der Klasse“ ändert jede und jeder für alle. Deine Gruppeneinteilung, Prüfungen und Noten bleiben privat. Moodle: Kurs → Teilnehmer/innen → alle auswählen → „Download als CSV“; beim Einlesen kommen nur neue Schüler dazu, vorhandene Namen werden nie geändert.' }),
+      el('p', { class: 'leise klein', text: 'Rechtsklick auf einen Schüler (am Tablet: lange tippen) öffnet ein Menü, z. B. „Beobachtung notieren“. Die Liste ist für alle Lehrkräfte dieser Klasse dieselbe: Namen, E-Mail und „in der Klasse“ ändert jede und jeder für alle. Deine Gruppeneinteilung, Prüfungen und Noten bleiben privat. CSV aus Moodle (Kurs → Teilnehmer/innen → alle auswählen → „Download als CSV“) oder aus WebUntis (Schülerliste exportieren; bei mehreren Klassen zählen nur Zeilen dieser Klasse, Ausgetretene entfallen). Übernommen werden nur Name, Vorname und E-Mail; es kommen nur neue Schüler dazu, vorhandene Namen werden nie geändert.' }),
       S.doppelungen.length ? doppelungenKarte(S.doppelungen) : null,
       S.schueler.length && listeAnsicht === 'fotos' ? Fotos.raster(S.schueler, oeffnen, menue) :
       S.schueler.length ? el('div', { class: 'karte rollbar' }, el('table', { class: 'liste' },

@@ -2,6 +2,7 @@
 frueheren privaten Listen), Zugriff, private Gruppen, Doppelungen.
 Aufruf im Repo-Ordner:  python -m unittest discover -s tests
 """
+import datetime
 import http.client
 import json
 import shutil
@@ -164,6 +165,43 @@ class GemeinsameListe(MitKollegin):
             r = schuelerliste.moodle_csv(self.con, self.rid, self.k24, "Vorname;Nachname;E-Mail-Adresse\nClara;Weiss;c@x.de\nTom;Neu;\n")
         self.assertEqual((r["neu"], r["vorhanden"]), (["Neu, Tom"], ["Weiß, Clara"]))
         self.assertEqual(next(s for s in schuelerliste.liste(self.con, self.lid, self.k24) if s["vorname"] == "Clara")["email"], "c@x.de")
+
+
+class WebUntisExport(MitKollegin):
+    """Export aus WebUntis (Stammdaten > Schueler), Tabulator, Ueberschriften wie im Original; 'name' ist der Kurzname."""
+    KOPF = ("name\tlongName\tforeName\tgender\tbirthDate\tklasse.name\tentryDate\texitDate\ttext\tid\texternKey\t"
+            "medicalReportDuty\tschulpflicht\tmajority\taddress.email\taddress.mobile\taddress.phone\taddress.city\t"
+            "address.postCode\taddress.street\tattribute.Nachteilsausgleich")
+
+    def zeile(self, kurz, nach, vor, klasse, austritt="", mail=""):
+        return "\t".join([kurz, nach, vor, "F", "20060101", klasse, "20250801", austritt, "", "1", "", "false", "true", "true",
+                          mail, "0170", "", "Neuwied", "56564", "Weg 1", "ja"])
+
+    def test_export_einlesen(self):
+        text = "\n".join([self.KOPF,
+                          self.zeile("WeißCla", "Weiß", "Clara", "BSMT 24a", mail="clara@schule.de"),
+                          self.zeile("YılDen", "Yılmaz", "Deniz", "BSMT24a"),                    # Klasse ohne Leerzeichen
+                          self.zeile("MüllTom", "Müller", "Tom", "BSMT 24a", austritt="20261031"),   # ausgetreten
+                          self.zeile("BauAnn", "Bauer", "Anna", "BSMT 24a", austritt="20270131"),    # tritt erst spaeter aus
+                          self.zeile("FremFri", "Fremd", "Fritz", "BSMT 25a")]) + "\n"
+        with db.transaktion(self.con):
+            r = schuelerliste.csv_einlesen(self.con, self.rid, self.k24, text, heute=datetime.date(2026, 12, 4))
+        self.assertEqual(sorted(r["neu"]), ["Bauer, Anna", "Weiß, Clara", "Yılmaz, Deniz"])
+        self.assertEqual((r["andere_klasse"], r["ausgetreten"]), (1, 1))
+        s = {x["nachname"]: x for x in schuelerliste.liste(self.con, self.lid, self.k24)}
+        self.assertEqual((s["Weiß"]["vorname"], s["Weiß"]["email"]), ("Clara", "clara@schule.de"))     # longName/foreName, nicht 'name'
+        # nur Name, Vorname, E-Mail: keine weiteren Daten gespeichert
+        spalten = {z[1] for z in self.con.execute("PRAGMA table_info(schueler)")}
+        self.assertFalse(spalten & {"geburtsdatum", "nachteilsausgleich", "adresse"})
+        # Datei nur mit anderer Klasse: verstaendlicher Fehler
+        with self.assertRaises(schuelerliste.SchuelerFehler) as f:
+            schuelerliste.csv_einlesen(self.con, self.rid, self.k24, "\n".join([self.KOPF, self.zeile("X", "Neu", "Nina", "BSMT 25a")]))
+        self.assertIn("BSMT 25a", str(f.exception))
+
+    def test_moodle_weiter_wie_bisher(self):
+        with db.transaktion(self.con):
+            r = schuelerliste.csv_einlesen(self.con, self.rid, self.k24, "Vorname;Nachname;E-Mail-Adresse\nClara;Weiß;c@x.de\n")
+        self.assertEqual(r["neu"], ["Weiß, Clara"])
 
 
 class GemeinsameListeUeberDenServer(MitKollegin):
