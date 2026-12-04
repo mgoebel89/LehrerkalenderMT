@@ -6,7 +6,8 @@ import os
 
 repo = os.path.abspath(os.path.join(SPECPATH, ".."))
 web = [os.path.join(repo, "web", n) for n in
-       ("aw-app.html", "aw-app.js", "gemeinsam.js", "abwesenheiten.js", "stil.css", "symbol.svg", "symbol-192.png")]
+       ("aw-app.html", "aw-app.js", "gemeinsam.js", "abwesenheiten.js", "stil.css", "symbol.svg", "symbol-192.png",
+        "aw-webuntis-klassenliste.png", "aw-webuntis-unterricht.png", "aw-webuntis-abwesenheiten.png")]
 
 a = Analysis(
     [os.path.join(repo, "standalone", "abwesenheiten.py")],
