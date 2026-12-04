@@ -280,7 +280,7 @@ def kurz(grund):
 
 def _teil_zelle(e, iso, zeiten):
     """Ein Eintrag an einem Tag -> {kuerzel, farbe, ...}. farbe: gruen (entschuldigt), rot (nicht entschuldigt), offen,
-    gelb (Verspaetung, sofern nicht unentschuldigt)."""
+    gelb (entschuldigte Verspaetung; nicht entschuldigte rot, offene grau)."""
     verspaetung = _ist_verspaetung(e["grund"])
     teil = not verspaetung and _teil(e, iso, zeiten)
     farbe = {"entschuldigt": "gruen", "nicht_entschuldigt": "rot"}.get(e["status"], "offen")
@@ -289,7 +289,7 @@ def _teil_zelle(e, iso, zeiten):
         if e["von_datum"] == e["bis_datum"] and e["von_zeit"] and e["bis_zeit"]:
             minuten = max(0, _minuten(e["bis_zeit"]) - _minuten(e["von_zeit"]))
         kuerzel = "V" + (str(minuten) if minuten is not None else "")
-        farbe = "rot" if farbe == "rot" else "gelb"
+        farbe = "gelb" if farbe == "gruen" else farbe
     elif farbe == "offen":
         kuerzel, minuten = "–", None
     else:
@@ -485,7 +485,7 @@ def bericht_pdf(con, lid, kid, von=None, bis=None, lehrkraft=""):
         s.linie(sx, y, sx, unten, (0.7, 0.73, 0.78), 0.8)
 
     def legende(s, y):
-        teile = [("·", None, "da"), ("–", "offen", "offen"), ("V12", "gelb", "Verspätung (Min.)"), ("K", "gruen", "entschuldigt"),
+        teile = [("·", None, "da"), ("–", "offen", "offen"), ("V12", "gelb", "Verspätung entsch. (Min.)"), ("K", "gruen", "entschuldigt"),
                  ("K", "rot", "nicht entschuldigt"), ("K½", "gruen", "Teil des Tages")]
         x = links
         for kuerzel, farbe, text in teile:

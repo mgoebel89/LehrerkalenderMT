@@ -77,6 +77,10 @@ class Abwesenheiten(MitKollegin):
         self.assertEqual(a["2026-11-25"]["eintraege"][0]["text"], "Attest folgt")
         self.assertEqual(s["Albers, Ahmet"]["summe"], {"fehltage": 3, "unentschuldigt": 1, "offen": 2, "verspaetungen": 0, "minuten": 0})
         self.assertEqual(s["Wirth, Björn"]["summe"]["verspaetungen"], 1)
+        for status, farbe in (("entsch.", "gelb"), ("nicht entsch.", "rot"), ("offen", "offen")):   # Verspaetung nach Status
+            e = abwesenheiten.lesen(KOPF + "\n" + zeile("A", "B", "23.11.2026", "07:45", "23.11.2026", "07:55", "V", status))[0]
+            e = dict(e, von_datum=e["von_datum"].isoformat(), bis_datum=e["bis_datum"].isoformat())
+            self.assertEqual(abwesenheiten._teil_zelle(e, "2026-11-23", ["07:45", "09:15"])["farbe"], farbe)
         c = s["Clausen, Clara"]["zellen"]
         self.assertEqual(list(c), ["2026-12-02"])
         self.assertEqual((c["2026-12-02"]["kuerzel"], c["2026-12-02"]["eintraege"][0]["grund"]), ("Pr", "Prüfung"))
