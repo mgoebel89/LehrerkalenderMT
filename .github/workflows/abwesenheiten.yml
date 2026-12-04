@@ -1,0 +1,77 @@
+# Baut das Programm "Abwesenheiten (WebUntis)" fuer Windows, macOS und Linux (standalone/README.md).
+# Ergebnis: unter "Actions" beim jeweiligen Lauf als Download; bei einem Tag abwesenheiten-v* zusaetzlich als Release.
+name: Abwesenheiten-Programm
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["abwesenheiten-v*"]
+  pull_request:
+    paths:
+      - "app/standalone.py"
+      - "app/abwesenheiten.py"
+      - "app/schuelerliste.py"
+      - "web/aw-app.*"
+      - "web/abwesenheiten.js"
+      - "standalone/**"
+      - ".github/workflows/abwesenheiten.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  bauen:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Abwesenheiten-Windows
+          - os: macos-latest
+            name: Abwesenheiten-macOS
+          - os: ubuntu-22.04
+            name: Abwesenheiten-Linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pakete
+        run: python -m pip install pyinstaller pypdf tzdata
+      - name: Tests
+        run: python -m unittest discover -s tests -p "test_standalone.py"
+      - name: Bauen
+        run: pyinstaller --noconfirm standalone/abwesenheiten.spec
+      - name: Rauchtest (Windows)
+        if: runner.os == 'Windows'
+        run: python standalone/rauchtest.py dist/Abwesenheiten.exe
+      - name: Rauchtest und Packen (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          python standalone/rauchtest.py dist/Abwesenheiten
+          tar -czf dist/${{ matrix.name }}.tar.gz -C dist Abwesenheiten
+          rm dist/Abwesenheiten
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+
+  veroeffentlichen:
+    if: startsWith(github.ref, 'refs/tags/abwesenheiten-v')
+    needs: bauen
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: pakete
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv pakete/Abwesenheiten-Windows/Abwesenheiten.exe pakete/Abwesenheiten-Windows.exe
+          gh release create "${{ github.ref_name }}" --repo "${{ github.repository }}" --title "Abwesenheiten ${{ github.ref_name }}" \
+            --notes "Abwesenheiten (WebUntis) als eigenes Programm. Anleitung: standalone/README.md" \
+            pakete/Abwesenheiten-Windows.exe pakete/Abwesenheiten-macOS/*.tar.gz pakete/Abwesenheiten-Linux/*.tar.gz

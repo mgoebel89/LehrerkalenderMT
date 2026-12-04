@@ -184,7 +184,7 @@ def loeschen(con, lid, sid):
 # name (= Kurzname!), longName (Nachname), foreName (Vorname), klasse.name, exitDate, address.email ... Uebernommen werden
 # nur Name, Vorname und E-Mail; Geburtsdatum, Adresse, Attest, Nachteilsausgleich usw. bleiben bewusst draussen.
 SPALTEN = {
-    "nachname": ("nachname", "longname", "familienname", "lastname", "surname", "name"),
+    "nachname": ("nachname", "longname", "langname", "familienname", "lastname", "surname", "name"),
     "vorname": ("vorname", "forename", "rufname", "firstname"),
     "email": ("emailadresse", "email", "addressemail", "emailaddress", "mail"),
     "klasse": ("klassename", "klasse", "class"),
@@ -216,6 +216,29 @@ def _vorschlag_klasse(klassenname, in_der_datei):
     endet = sorted(k for k in in_der_datei if k and min(len(_klassenschluessel(k)), len(ziel)) >= 3
                    and (_klassenschluessel(k).endswith(ziel) or ziel.endswith(_klassenschluessel(k))))
     return endet[0] if len({_klassenschluessel(k) for k in endet}) == 1 else None
+
+
+def klassen_in_csv(text):
+    """Welche Klassen stehen in einer Schueler-CSV (WebUntis-Export)? {name: anzahl Schueler}; ohne Spalte Klasse {}.
+    Fuer das eigenstaendige Abwesenheiten-Programm, das seine Klassen aus der Datei anlegt."""
+    text = (text or "").lstrip("﻿")
+    if not text.strip():
+        raise SchuelerFehler("Die Datei ist leer.")
+    erste = text.splitlines()[0]
+    trenner = max((";", "\t", ","), key=lambda t: erste.count(t))
+    leser = csv.reader(io.StringIO(text), delimiter=trenner)
+    kopf = [re.sub(r"[^a-z]", "", (k or "").lower()) for k in next(leser, [])]
+    spalte = {f: kopf.index(n) for f, namen in SPALTEN.items() for n in reversed(namen) if n in kopf}
+    if "nachname" not in spalte:
+        raise SchuelerFehler("In der Datei fehlt die Spalte „Nachname“ (WebUntis: Stammdaten → Schüler → Export).")
+    anzahl = {}
+    if "klasse" not in spalte:
+        return anzahl
+    for z in leser:
+        name = z[spalte["klasse"]].strip() if spalte["klasse"] < len(z) else ""
+        if name and spalte["nachname"] < len(z) and z[spalte["nachname"]].strip():
+            anzahl[name] = anzahl.get(name, 0) + 1
+    return anzahl
 
 
 def csv_einlesen(con, lid, kid, text, heute=None, klasse_in_datei=None):

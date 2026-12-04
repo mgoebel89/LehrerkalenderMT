@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Abwesenheiten</title>
+<link rel="stylesheet" href="/static/stil.css">
+<link rel="icon" href="/static/symbol.svg" type="image/svg+xml">
+<link rel="icon" href="/static/symbol-192.png" type="image/png" sizes="192x192">
+</head>
+<body class="aw-app">
+<header class="kopf">
+  <span class="marke"><img class="marke-symbol" src="/static/symbol.svg" alt="" width="26" height="26">Abwesenheiten</span>
+  <span class="unter">aus WebUntis</span>
+  <span class="rechts">
+    <button class="leicht" id="anleitung" type="button" aria-pressed="true">Anleitung</button>
+    <button class="leicht" id="beenden" type="button" title="Programm beenden (die Daten bleiben gespeichert)">Beenden</button>
+  </span>
+</header>
+<main class="inhalt aw-haupt" id="inhalt" aria-live="polite"><div class="leer">Wird geladen …</div></main>
+<footer class="aw-fuss leise klein" id="fuss"></footer>
+<div class="aw-ziehen" id="ziehen" hidden><div>Datei hier loslassen<span>Schülerliste, Unterricht der Klasse oder Abwesenheiten – die Art wird erkannt.</span></div></div>
+<script src="/static/gemeinsam.js"></script>
+<script src="/static/abwesenheiten.js"></script>
+<script src="/static/aw-app.js"></script>
+</body>
+</html>
