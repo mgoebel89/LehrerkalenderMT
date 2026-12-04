@@ -72,7 +72,7 @@ class Abwesenheiten(MitKollegin):
         self.assertEqual((w["2026-11-23"]["kuerzel"], w["2026-11-23"]["farbe"]), ("V14", "gelb"))
         a = s["Albers, Ahmet"]["zellen"]
         self.assertEqual((a["2026-11-20"]["kuerzel"], a["2026-11-20"]["farbe"]), ("P½", "rot"))
-        self.assertEqual(sorted(i for i in a if a[i]["kuerzel"] == "–"), ["2026-11-25", "2026-11-30"])
+        self.assertEqual(sorted(i for i in a if a[i]["kuerzel"] == "|"), ["2026-11-25", "2026-11-30"])
         self.assertTrue(a["2026-11-25"]["kommentar"])
         self.assertEqual(a["2026-11-25"]["eintraege"][0]["text"], "Attest folgt")
         self.assertEqual(s["Albers, Ahmet"]["summe"], {"fehltage": 3, "unentschuldigt": 1, "offen": 2, "verspaetungen": 0, "minuten": 0})
