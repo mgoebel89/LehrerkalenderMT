@@ -193,10 +193,9 @@ class WebUntisExport(MitKollegin):
         # nur Name, Vorname, E-Mail: keine weiteren Daten gespeichert
         spalten = {z[1] for z in self.con.execute("PRAGMA table_info(schueler)")}
         self.assertFalse(spalten & {"geburtsdatum", "nachteilsausgleich", "adresse"})
-        # Datei nur mit anderer Klasse: verstaendlicher Fehler
-        with self.assertRaises(schuelerliste.SchuelerFehler) as f:
-            schuelerliste.csv_einlesen(self.con, self.rid, self.k24, "\n".join([self.KOPF, self.zeile("X", "Neu", "Nina", "BSMT 25a")]))
-        self.assertIn("BSMT 25a", str(f.exception))
+        # Datei nur mit anderer Klasse: nichts einlesen, sondern nachfragen
+        r = schuelerliste.csv_einlesen(self.con, self.rid, self.k24, "\n".join([self.KOPF, self.zeile("X", "Neu", "Nina", "BSMT 25a")]))
+        self.assertEqual((r["frage"], r["klassen"], r["vorschlag"]), (True, ["BSMT 25a"], None))
 
     def test_erneut_einlesen_uebernimmt_austritt(self):
         heute = datetime.date(2026, 12, 4)
@@ -223,6 +222,27 @@ class WebUntisExport(MitKollegin):
         with db.transaktion(self.con):
             schuelerliste.speichern(self.con, self.rid, {"nachname": "Weiß", "vorname": "Clara", "aktiv": True}, ids["Weiß"])
         self.assertEqual(tuple(self.con.execute("SELECT aktiv, entlassen_zum FROM schueler WHERE id = ?", (ids["Weiß"],)).fetchone()), (1, None))
+
+    def test_klasse_anders_benannt_erst_nachfragen(self):
+        """Im Kalender "MT26a", in WebUntis "BSMT 26 a": erst Rueckfrage (nichts eingelesen), nach "Ja" einschreiben."""
+        with db.transaktion(self.con):
+            k = grunddaten.klasse_speichern(self.con, {"name": "MT26a", "bildungsgang_id": self.bs})
+            stundenplan.feld_setzen(self.con, self.rid, self.vr, {"wochentag": 4, "beginn": "07:45", "ende": "09:15", "eintraege": [{"klasse_id": k}]})
+        datei = "\n".join([self.KOPF, self.zeile("A", "Arndt", "Anna", "BSMT 26 a"), self.zeile("B", "Berg", "Ben", "BSMT 25 a")])
+        r = schuelerliste.csv_einlesen(self.con, self.rid, k, datei)
+        self.assertEqual((r["frage"], r["klasse"], r["klassen"], r["vorschlag"]), (True, "MT26a", ["BSMT 25 a", "BSMT 26 a"], "BSMT 26 a"))
+        self.assertEqual(schuelerliste.liste(self.con, self.rid, k), [])                    # noch nichts eingeschrieben
+        with db.transaktion(self.con):
+            r = schuelerliste.csv_einlesen(self.con, self.rid, k, datei, klasse_in_datei="BSMT 26 a")
+        self.assertEqual((r["neu"], r["andere_klasse"]), (["Arndt, Anna"], 1))
+        with self.assertRaises(schuelerliste.SchuelerFehler):                               # Klasse nicht in der Datei
+            schuelerliste.csv_einlesen(self.con, self.rid, k, datei, klasse_in_datei="FT 1")
+        # mehrere passende bzw. zu kurze Namen: kein Vorschlag, die Lehrkraft waehlt
+        r = schuelerliste.csv_einlesen(self.con, self.rid, k, "\n".join([self.KOPF, self.zeile("A", "Arndt", "Anna", "BSMT 26 a"),
+                                                                          self.zeile("C", "Cem", "Can", "FSMT 26a")]))
+        self.assertEqual((r["frage"], r["vorschlag"]), (True, None))
+        r = schuelerliste.csv_einlesen(self.con, self.rid, k, "\n".join([self.KOPF, self.zeile("D", "Dorn", "Dana", "6a")]))
+        self.assertIsNone(r["vorschlag"])
 
     def test_moodle_weiter_wie_bisher(self):
         with db.transaktion(self.con):

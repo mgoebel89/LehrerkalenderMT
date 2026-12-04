@@ -205,15 +205,27 @@ def _csv_datum(text):
 
 
 def _klassenschluessel(name):
-    return re.sub(r"\s+", "", (name or "").lower())
+    """Klassenname zum Vergleichen: klein, ohne Leerzeichen und Sonderzeichen ("BSMT 26 a" -> "bsmt26a")."""
+    return re.sub(r"[^0-9a-zäöüß]", "", (name or "").lower())
 
 
-def csv_einlesen(con, lid, kid, text, heute=None):
+def _vorschlag_klasse(klassenname, in_der_datei):
+    """Welche Klasse der Datei ist vermutlich gemeint, wenn keine genau gleich heisst? Eine, die auf den Namen im Kalender
+    endet bzw. umgekehrt (Vorsilben wie "BS" laesst man oft weg: "BSMT 26 a" zu "MT26a"); sonst None."""
+    ziel = _klassenschluessel(klassenname)
+    endet = sorted(k for k in in_der_datei if k and min(len(_klassenschluessel(k)), len(ziel)) >= 3
+                   and (_klassenschluessel(k).endswith(ziel) or ziel.endswith(_klassenschluessel(k))))
+    return endet[0] if len({_klassenschluessel(k) for k in endet}) == 1 else None
+
+
+def csv_einlesen(con, lid, kid, text, heute=None, klasse_in_datei=None):
     """Schuelerliste aus einer CSV (Moodle-Teilnehmerliste oder WebUntis-Export) in die gemeinsame Liste einlesen: neue
     Schueler anlegen, vorhandene (gleiche E-Mail oder gleicher Name) nur erkennen, nie umbenennen. Hat die Datei eine
     Spalte Klasse (WebUntis), zaehlen nur Zeilen der gewaehlten Klasse. Austritt (exitDate): vorbei -> vorhandene Schueler
     sind nicht mehr in der Klasse, neue werden nicht angelegt; kuenftig -> letzter Tag wie bei einer Ausschulung.
-    Rueckgabe {neu, vorhanden, leer, andere_klasse, ausgetreten: [namen], austritt_geplant: [namen], uebersprungen}."""
+    Heisst keine Klasse der Datei genau wie die gewaehlte, wird nichts eingelesen, sondern nachgefragt: Rueckgabe
+    {frage: True, klasse, klassen: [in der Datei], vorschlag}; mit klasse_in_datei (bestaetigt) wird dann eingelesen.
+    Rueckgabe sonst {neu, vorhanden, leer, andere_klasse, ausgetreten: [namen], austritt_geplant: [namen], uebersprungen}."""
     kid = klasse_pruefen(con, lid, kid)
     heute = heute or db.heute()
     text = (text or "").lstrip("\ufeff")
@@ -237,16 +249,28 @@ def csv_einlesen(con, lid, kid, text, heute=None):
     nach_mail = {s["email"].lower(): s for s in vorhanden if s["email"]}
     nach_name = {_namensschluessel(s): s for s in vorhanden}
     ergebnis = {"neu": [], "vorhanden": [], "leer": 0, "andere_klasse": 0, "ausgetreten": [], "austritt_geplant": [], "uebersprungen": 0}
-    fremde = set()
-    for z in leser:
+    zeilen = list(leser)
+    gemeint = None
+    if "klasse" in spalte:
+        in_der_datei = {z[spalte["klasse"]].strip() for z in zeilen if spalte["klasse"] < len(z) and z[spalte["klasse"]].strip()}
+        schluessel = {_klassenschluessel(k) for k in in_der_datei}
+        if klasse_in_datei:                       # nach Rueckfrage bestaetigt
+            if _klassenschluessel(klasse_in_datei) not in schluessel:
+                raise SchuelerFehler("Die Klasse %s steht nicht in der Datei." % klasse_in_datei)
+            gemeint = {_klassenschluessel(klasse_in_datei)}
+        elif _klassenschluessel(klassenname) in schluessel:
+            gemeint = {_klassenschluessel(klassenname)}
+        elif in_der_datei:                        # anderer Name: erst nachfragen, nichts einlesen
+            return {"frage": True, "klasse": klassenname, "klassen": sorted(in_der_datei),
+                    "vorschlag": _vorschlag_klasse(klassenname, in_der_datei)}
+    for z in zeilen:
         wert = lambda f: z[spalte[f]].strip() if f in spalte and spalte[f] < len(z) else ""   # noqa: E731
         nachname, vorname, email = wert("nachname"), wert("vorname"), wert("email")
         if not nachname:
             ergebnis["leer"] += 1
             continue
-        if "klasse" in spalte and wert("klasse") and _klassenschluessel(wert("klasse")) != _klassenschluessel(klassenname):
+        if "klasse" in spalte and wert("klasse") and _klassenschluessel(wert("klasse")) not in (gemeint or ()):
             ergebnis["andere_klasse"] += 1
-            fremde.add(wert("klasse"))
             continue
         austritt = _csv_datum(wert("austritt"))
         treffer = nach_mail.get(email.lower()) if email else None
@@ -281,8 +305,6 @@ def csv_einlesen(con, lid, kid, text, heute=None):
         if email:
             nach_mail[email.lower()] = s
         ergebnis["neu"].append(s["name"])
-    if fremde and not ergebnis["neu"] and not ergebnis["vorhanden"]:
-        raise SchuelerFehler("In der Datei steht keine Zeile der Klasse %s, sondern %s." % (klassenname, ", ".join(sorted(fremde)[:5])))
     return ergebnis
 
 
