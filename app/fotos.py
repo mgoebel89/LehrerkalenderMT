@@ -98,8 +98,8 @@ def fotoliste_pdf(con, lid, kid, lehrkraft=""):
 
 def kopf(seite, kd, rechts_oben, titel, unterzeile):
     """DRS-Kopf wie bei den Ergebnislisten: Logo links, rechts oben Klasse und Stand, feine Linie, Titel und Unterzeile.
-    Rueckgabe: y unter dem Kopf. Auch fuer die Beobachtungs-PDFs (app/beobachtungen.py)."""
-    b, h = A4
+    Rueckgabe: y unter dem Kopf. Auch fuer die Beobachtungs-PDFs (app/beobachtungen.py) und quer fuer die Abwesenheiten."""
+    b, h = seite.groesse
     oben = h - 12 * MM
     hoehe = 7 * MM
     if kd["logo"] and kd["masse"]:

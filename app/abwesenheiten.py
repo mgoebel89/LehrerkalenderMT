@@ -267,9 +267,21 @@ def _teil(e, iso, zeiten):
     return bool(spaeter or frueher)
 
 
+def _ist_verspaetung(grund):
+    g = (grund or "").strip().lower()
+    return g == "v" or g.startswith("versp")
+
+
+def kurz(grund):
+    """Kuerzel fuer die Zelle: laengere Woerter auf die ersten 2 Buchstaben ("Prüfung" -> "Pr"); leer -> "A"."""
+    g = (grund or "").strip()
+    return (g[:2] if len(g) > 2 else g) or "A"
+
+
 def _teil_zelle(e, iso, zeiten):
-    """Ein Eintrag an einem Tag -> {kuerzel, farbe, ...}. farbe: gruen (entschuldigt), rot (nicht entschuldigt), offen."""
-    verspaetung = e["grund"].strip().upper() == "V"
+    """Ein Eintrag an einem Tag -> {kuerzel, farbe, ...}. farbe: gruen (entschuldigt), rot (nicht entschuldigt), offen,
+    gelb (Verspaetung, sofern nicht unentschuldigt)."""
+    verspaetung = _ist_verspaetung(e["grund"])
     teil = not verspaetung and _teil(e, iso, zeiten)
     farbe = {"entschuldigt": "gruen", "nicht_entschuldigt": "rot"}.get(e["status"], "offen")
     if verspaetung:
@@ -277,17 +289,18 @@ def _teil_zelle(e, iso, zeiten):
         if e["von_datum"] == e["bis_datum"] and e["von_zeit"] and e["bis_zeit"]:
             minuten = max(0, _minuten(e["bis_zeit"]) - _minuten(e["von_zeit"]))
         kuerzel = "V" + (str(minuten) if minuten is not None else "")
+        farbe = "rot" if farbe == "rot" else "gelb"
     elif farbe == "offen":
         kuerzel, minuten = "–", None
     else:
-        kuerzel, minuten = (e["grund"] or "A") + ("½" if teil else ""), None
+        kuerzel, minuten = kurz(e["grund"]) + ("½" if teil else ""), None
     return {"kuerzel": kuerzel, "farbe": farbe, "verspaetung": verspaetung, "minuten": minuten, "teil": teil,
             "grund": e["grund"], "status": e["status"], "status_text": e["status_text"], "text": e["text"],
             "entschuldigungstext": e["entschuldigungstext"], "unterbrechungen": e["unterbrechungen"],
             "von_datum": e["von_datum"], "von_zeit": e["von_zeit"], "bis_datum": e["bis_datum"], "bis_zeit": e["bis_zeit"]}
 
 
-RANG = {"rot": 3, "offen": 2, "gruen": 1}
+RANG = {"rot": 4, "offen": 3, "gruen": 2, "gelb": 1}
 
 
 def uebersicht(con, lid, kid, von=None, bis=None, heute=None):
@@ -366,3 +379,198 @@ def uebersicht(con, lid, kid, von=None, bis=None, heute=None):
             "tage": [{"datum": iso, "beginn": (tage[iso] or [None, None])[0], "ende": (tage[iso] or [None, None])[1],
                       "abgedeckt": any(a <= iso <= b for a, b in abgedeckt)} for iso in sorted(tage)],
             "schueler": reihen, "importe": importe[:5], "abgedeckt": [list(a) for a in abgedeckt]}
+
+
+# --- PDF-Bericht (A4 quer): dieselbe Tabelle, danach alle Kommentare (auf Papier gibt es kein Darueberfahren) ---
+
+PDF_FARBEN = {   # Hintergrund, Schrift
+    "gruen": ((0.93, 0.96, 0.85), (0.29, 0.42, 0.0)),
+    "rot": ((0.98, 0.91, 0.94), (0.83, 0.0, 0.37)),
+    "gelb": ((0.99, 0.945, 0.84), (0.54, 0.35, 0.0)),
+    "offen": ((0.945, 0.953, 0.965), (0.11, 0.14, 0.2)),
+}
+PDF_STATUS = {"entschuldigt": "entschuldigt", "nicht_entschuldigt": "nicht entschuldigt", "offen": "offen"}
+
+
+def _tag_text(iso):
+    return "%s.%s.%s" % (iso[8:10], iso[5:7], iso[:4]) if iso else ""
+
+
+def bericht_pdf(con, lid, kid, von=None, bis=None, lehrkraft=""):
+    """Abwesenheiten der Klasse als PDF (A4 quer). Rueckgabe (pdf, dateiname)."""
+    from . import exporte, fotos, pdf
+    MM, B, H = pdf.MM, pdf.A4_QUER[0], pdf.A4_QUER[1]
+    A = uebersicht(con, lid, kid, von, bis)
+    if not A["tage"]:
+        raise AbwesenheitFehler("In diesem Zeitraum hat die Klasse laut den Stundenplänen keinen Unterricht.")
+    kd = exporte._kopfdaten(con)
+    klasse = A["klasse"]["name"]
+    links, rechts = 15 * MM, B - 15 * MM
+    name_b, summe_b, zeile_h = 46 * MM, 9 * MM, 5.2 * MM
+    summen = (("fehltage", "Fehlt."), ("unentschuldigt", "unent."), ("offen", "offen"), ("verspaetungen", "V"))
+    flaeche = rechts - links - name_b - len(summen) * summe_b - 2 * MM
+    je_seite = max(1, int(flaeche // (6 * MM)))
+    anzahl = -(-len(A["tage"]) // je_seite)              # gleich grosse Bloecke statt einer kurzen letzten Seite
+    je_seite = -(-len(A["tage"]) // anzahl)
+    bloecke = [A["tage"][i:i + je_seite] for i in range(0, len(A["tage"]), je_seite)]
+    letzter = A["importe"][0] if A["importe"] else None
+    fehltage = sum(s["summe"]["fehltage"] for s in A["schueler"])
+    unter = "%s bis %s · %d Schultage · %d Fehltage in der Klasse · %s" % (
+        _tag_text(A["von"]), _tag_text(A["bis"]), len(A["tage"]), fehltage,
+        ("WebUntis-Bericht vom %s" % _tag_text(letzter["zeit"][:10])) if letzter else "noch kein WebUntis-Bericht eingelesen")
+    seiten = []
+    mitte = lambda s, x, w, y, t, g, fett=False, farbe=exporte.TEXT: s.text(x + (w - pdf.textbreite(t, g, fett)) / 2, y, t, g, fett, farbe)  # noqa: E731
+
+    def neue_seite(zusatz=""):
+        s = pdf.Seite(pdf.A4_QUER)
+        seiten.append(s)
+        if len(seiten) == 1:
+            return s, fotos.kopf(s, kd, klasse, "Abwesenheiten " + klasse, unter)
+        s.text(links, H - 15 * MM, pdf.kuerzen("Abwesenheiten %s%s" % (klasse, zusatz), 11, rechts - links, True), 11, True, exporte.BLAU)
+        return s, H - 22 * MM
+
+    def tabellenkopf(s, y, block, spalte_b):
+        x0 = links + name_b
+        s.rechteck(links, y - 12 * MM, x0 - links + len(block) * spalte_b, 12 * MM, exporte.HELL)
+        s.text(links + 1 * MM, y - 10 * MM, "Schüler", 8, True, exporte.LEISE)
+        anfang = 0
+        for j, t in enumerate(block + [None]):
+            if t is None or (j and t["datum"][:7] != block[j - 1]["datum"][:7]):
+                monat = block[anfang]["datum"]
+                breite = (j - anfang) * spalte_b
+                text = ("%s %s" % (MONATE[int(monat[5:7]) - 1], monat[:4])) if breite > 22 * MM else MONATE[int(monat[5:7]) - 1][:3]
+                s.text(x0 + anfang * spalte_b + 1 * MM, y - 4 * MM, pdf.kuerzen(text, 7, breite - 1.5 * MM, True), 7, True, exporte.LEISE)
+                if anfang:
+                    s.linie(x0 + anfang * spalte_b, y, x0 + anfang * spalte_b, y - 12 * MM, (0.7, 0.73, 0.78), 0.8)
+                anfang = j
+            if t is not None:
+                x = x0 + j * spalte_b
+                farbe = exporte.BLAU if t["datum"] == A["heute"] else exporte.LEISE
+                mitte(s, x, spalte_b, y - 7.8 * MM, WOCHENTAGE[datetime.date.fromisoformat(t["datum"]).weekday()], 5.5, False, farbe)
+                mitte(s, x, spalte_b, y - 11 * MM, t["datum"][8:10], 7, True, farbe)
+        sx = x0 + len(block) * spalte_b + 2 * MM
+        s.rechteck(sx, y - 12 * MM, len(summen) * summe_b, 12 * MM, exporte.HELL)
+        for i, (_, t) in enumerate(summen):
+            mitte(s, sx + i * summe_b, summe_b, y - 11 * MM, t, 6.5, True, exporte.LEISE)
+        return y - 12 * MM
+
+    def reihe(s, y, r, block, spalte_b):
+        x0, unten = links + name_b, y - zeile_h
+        name = r["name"] + (" (nicht in der Liste)" if r["fremd"] else "")
+        s.text(links + 1 * MM, unten + 1.6 * MM, pdf.kuerzen(name, 8, name_b - 2 * MM), 8,
+               farbe=exporte.LEISE if r["fremd"] or not r["aktiv"] else exporte.TEXT)
+        for j, t in enumerate(block):
+            x, z = x0 + j * spalte_b, r["zellen"].get(t["datum"])
+            if z:
+                hg, schrift = PDF_FARBEN[z["farbe"]]
+                s.rechteck(x + 0.3 * MM, unten + 0.3 * MM, spalte_b - 0.6 * MM, zeile_h - 0.6 * MM, hg)
+                mitte(s, x, spalte_b, unten + 1.6 * MM, pdf.kuerzen(z["kuerzel"], 6.5, spalte_b - 0.8 * MM, True), 6.5, True, schrift)
+                if z["kommentar"]:
+                    s.rechteck(x + spalte_b - 1.5 * MM, y - 1.5 * MM, 1.1 * MM, 1.1 * MM, exporte.BLAU)
+            elif not t["abgedeckt"]:
+                s.rechteck(x, unten, spalte_b, zeile_h, (0.965, 0.97, 0.975))
+            elif t["datum"] <= A["heute"]:
+                mitte(s, x, spalte_b, unten + 1.6 * MM, "·", 8, False, exporte.LEISE)
+        sx = x0 + len(block) * spalte_b + 2 * MM
+        for i, (k, _) in enumerate(summen):
+            n = r["summe"][k]
+            mitte(s, sx + i * summe_b, summe_b, unten + 1.6 * MM, str(n) if n else "–", 7.5, bool(n),
+                  PDF_FARBEN["rot"][1] if n and k == "unentschuldigt" else (exporte.TEXT if n else exporte.LEISE))
+        ende = sx + len(summen) * summe_b
+        s.linie(links, unten, ende, unten, (0.88, 0.89, 0.91), 0.4)
+        for j, t in enumerate(block):
+            if j and t["datum"][:7] != block[j - 1]["datum"][:7]:
+                s.linie(x0 + j * spalte_b, y, x0 + j * spalte_b, unten, (0.7, 0.73, 0.78), 0.8)
+        s.linie(x0, y, x0, unten, (0.7, 0.73, 0.78), 0.8)
+        s.linie(sx, y, sx, unten, (0.7, 0.73, 0.78), 0.8)
+
+    def legende(s, y):
+        teile = [("·", None, "da"), ("–", "offen", "offen"), ("V12", "gelb", "Verspätung (Min.)"), ("K", "gruen", "entschuldigt"),
+                 ("K", "rot", "nicht entschuldigt"), ("K½", "gruen", "Teil des Tages")]
+        x = links
+        for kuerzel, farbe, text in teile:
+            if farbe:
+                s.rechteck(x, y - 1.2 * MM, 7 * MM, 4 * MM, PDF_FARBEN[farbe][0])
+            mitte(s, x, 7 * MM, y, kuerzel, 6.5, True, PDF_FARBEN[farbe][1] if farbe else exporte.LEISE)
+            s.text(x + 8 * MM, y, text, 6.5, farbe=exporte.LEISE)
+            x += 9 * MM + pdf.textbreite(text, 6.5) + 4 * MM
+        s.rechteck(x, y + 1.3 * MM, 1.1 * MM, 1.1 * MM, exporte.BLAU)
+        s.text(x + 2.5 * MM, y, "Kommentar (Liste am Ende)", 6.5, farbe=exporte.LEISE)
+        x += 2.5 * MM + pdf.textbreite("Kommentar (Liste am Ende)", 6.5) + 4 * MM
+        s.rechteck(x, y - 1.2 * MM, 7 * MM, 4 * MM, (0.965, 0.97, 0.975))
+        s.text(x + 8 * MM, y, "kein Bericht für den Tag", 6.5, farbe=exporte.LEISE)
+        s.text(links, y - 5 * MM, "Kürzel aus der Spalte „Abwesenheitsgrund“ in WebUntis, längere Wörter auf die ersten 2 Buchstaben gekürzt. "
+               "Fehlt. = Tage mit Fehlzeit (ohne Verspätungen), unent. = davon nicht entschuldigt, offen = davon offen, V = Verspätungen.",
+               6.5, farbe=exporte.LEISE)
+
+    for bi, block in enumerate(bloecke):
+        spalte_b = min(10 * MM, flaeche / len(block))
+        zusatz = " · %s bis %s" % (_tag_text(block[0]["datum"]), _tag_text(block[-1]["datum"]))
+        reihen, start = A["schueler"], 0
+        while True:
+            s, y = neue_seite(zusatz)
+            y = tabellenkopf(s, y, block, spalte_b)
+            platz = max(1, int((y - 36 * MM) // zeile_h))
+            for r in reihen[start:start + platz]:
+                reihe(s, y, r, block, spalte_b)
+                y -= zeile_h
+            start += platz
+            legende(s, y - 6 * MM)
+            if start >= len(reihen):
+                break
+
+    # Kommentare: alle Eintraege mit Text/Grund, Entschuldigungstext oder Unterbrechungen
+    kommentare = []
+    for r in A["schueler"]:
+        gesehen = set()
+        for iso in sorted(r["zellen"]):
+            for e in r["zellen"][iso]["eintraege"]:
+                schluessel = (e["von_datum"], e["von_zeit"], e["grund"], e["text"])
+                if (e["text"] or e["entschuldigungstext"] or e["unterbrechungen"]) and schluessel not in gesehen:
+                    gesehen.add(schluessel)
+                    kommentare.append((r["name"], e))
+    if kommentare:
+        spalten = ((links, "Datum"), (links + 40 * MM, "Schüler"), (links + 88 * MM, "Grund"), (links + 112 * MM, "Status"),
+                   (links + 140 * MM, "Kommentar"))
+        text_b = rechts - links - 140 * MM
+        s, y = neue_seite(" · Kommentare")
+        y -= 3 * MM
+
+        def kopfzeile(s, y):
+            s.rechteck(links, y - 2 * MM, rechts - links, 6.5 * MM, exporte.HELL)
+            for x, t in spalten:
+                s.text(x + 1 * MM, y, t, 8, True)
+            return y - 7 * MM
+
+        y = kopfzeile(s, y)
+        for name, e in kommentare:
+            zeilen = []
+            for etikett, wert in (("", e["text"]), ("Entschuldigung: ", e["entschuldigungstext"]), ("Unterbrechungen: ", e["unterbrechungen"])):
+                if wert:
+                    zeilen += pdf.umbrechen(etikett + wert, 8, text_b - 2 * MM)
+            hoehe = max(1, len(zeilen)) * 3.8 * MM + 2.5 * MM
+            if y - hoehe < 24 * MM:
+                s, y = neue_seite(" · Kommentare")
+                y = kopfzeile(s, y)
+            datum = _tag_text(e["von_datum"]) + (" – " + _tag_text(e["bis_datum"]) if e["bis_datum"] != e["von_datum"] else "")
+            zeit = (e["von_zeit"] + "–" + e["bis_zeit"]) if e["von_datum"] == e["bis_datum"] and e["von_zeit"] else ""
+            s.text(links + 1 * MM, y, pdf.kuerzen(datum, 8, 38 * MM), 8)
+            if zeit:
+                s.text(links + 1 * MM, y - 3.8 * MM, zeit, 7, farbe=exporte.LEISE)
+            s.text(links + 41 * MM, y, pdf.kuerzen(name, 8, 46 * MM), 8)
+            grund = ("Verspätung" + (" %d Min." % e["minuten"] if e["minuten"] is not None else "")) if e["verspaetung"] else (e["grund"] or "–")
+            s.text(links + 89 * MM, y, pdf.kuerzen(grund, 8, 22 * MM), 8)
+            s.text(links + 113 * MM, y, PDF_STATUS[e["status"]], 8, farbe=PDF_FARBEN["rot"][1] if e["status"] == "nicht_entschuldigt" else exporte.TEXT)
+            for i, z in enumerate(zeilen):
+                s.text(links + 141 * MM, y - i * 3.8 * MM, z, 8)
+            unten = y - (max(1, len(zeilen), 2 if zeit else 1) - 1) * 3.8 * MM - 2 * MM
+            s.linie(links, unten, rechts, unten, (0.9, 0.91, 0.93), 0.4)
+            y = unten - 4.5 * MM
+    for nr, seite in enumerate(seiten, 1):
+        exporte._fuss(seite, nr, len(seiten), (lehrkraft + " · " if lehrkraft else "") + "nur zur Übersicht, geführt wird in WebUntis · vertraulich", kd)
+    name = "Abwesenheiten %s %s bis %s.pdf" % (klasse, A["von"], A["bis"])
+    return pdf.dokument(seiten, titel="Abwesenheiten " + klasse), name
+
+
+MONATE = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember")
+WOCHENTAGE = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
