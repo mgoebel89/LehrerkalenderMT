@@ -4,6 +4,18 @@ Die Abwesenheitsliste aus dem Lehrerkalender als einzelne Programmdatei, ganz oh
 startet das Programm, die Liste öffnet sich im Browser. Alle Daten kommen aus drei Exporten aus WebUntis und
 bleiben auf dem eigenen Rechner. Geführt wird die Anwesenheit weiterhin ausschließlich in WebUntis.
 
+## Download
+
+Die fertigen Programmdateien stehen im neuesten Release des Repositorys
+([Releases](https://github.com/mgoebel89/LehrerkalenderMT/releases/latest)); direkt:
+
+- Windows 10/11: [Abwesenheiten-Windows.exe](https://github.com/mgoebel89/LehrerkalenderMT/releases/latest/download/Abwesenheiten-Windows.exe)
+- macOS (Apple-Chip, M1 oder neuer): [Abwesenheiten-macOS.tar.gz](https://github.com/mgoebel89/LehrerkalenderMT/releases/latest/download/Abwesenheiten-macOS.tar.gz)
+- Linux (64 Bit): [Abwesenheiten-Linux.tar.gz](https://github.com/mgoebel89/LehrerkalenderMT/releases/latest/download/Abwesenheiten-Linux.tar.gz)
+
+Mehr braucht es nicht: keine Installation, kein Python, kein Lehrerkalender. Das Release wird bei jeder Änderung auf
+`main` automatisch neu gebaut (siehe „Bauen“).
+
 ## Starten
 
 | System  | Datei                          | So geht's                                                                                       |
@@ -24,21 +36,30 @@ bekommen einen grünen Haken. Die Anleitung lässt sich mit **Anleitung ausblend
 **Anleitung** oben rechts jederzeit wieder einblenden; die Einstellung bleibt gespeichert.
 
 Statt **Datei wählen** kann man jede Datei auch einfach ins Fenster ziehen, auch alle drei auf einmal: Das Programm
-erkennt selbst, ob es die Schülerliste, der Unterricht der Klasse oder die Abwesenheiten sind.
+erkennt selbst, ob es die Klassenliste, die Unterrichtstage oder die Abwesenheiten sind.
 
 ## Die drei Exporte aus WebUntis
 
-Die Menüs können je nach Schule und Rechten etwas anders heißen.
+> **Wichtig:** Bei allen drei Exporten als Schuljahr bzw. Zeitraum **„Aktuelles Schuljahr“** einstellen.
 
-1. **Schülerliste (CSV)** – legt die Klasse(n) an. Übernommen werden nur Name, Vorname und Klasse.
-   WebUntis: Stammdaten → Schüler*innen, nach der Klasse filtern, über das Export-Symbol als CSV speichern.
-   Stehen mehrere Klassen in der Datei, wählt man beim Einlesen aus, welche übernommen werden.
-2. **Unterrichtstage (PDF „Unterricht der Klasse“, Datei `Lesson_….pdf`)** – daraus entstehen die Spalten: jeder Tag
-   mit Unterricht, mit Beginn und Ende. WebUntis: Klassenbuch → Berichte → „Unterricht der Klasse“, Klasse und ganzes
-   Schuljahr wählen, als PDF speichern. Nur nötig, wenn sich der Stundenplan ändert.
-3. **Abwesenheiten (CSV, Datei `AbsenceList_….csv`)** – Fehlzeiten mit Grund und Status. WebUntis: Klassenbuch →
-   Berichte → „Abwesenheiten“, Klasse und Zeitraum wählen, als CSV speichern. Für einen neuen Stand einfach erneut
-   exportieren und einlesen: Der Zeitraum wird ersetzt.
+1. **Klassenliste (CSV)** – legt die Klasse(n) an. Übernommen werden nur Familienname, Vorname, Klasse und
+   Austrittsdatum (kein Geburtsdatum usw.).
+   1. **Stammdaten → Schüler*innen**
+   2. oben bei **Klasse** die Klasse wählen
+   3. bei **Schuljahr** „Aktuelles Schuljahr“ einstellen
+   4. unten **Berichte** → CSV, Datei speichern
+2. **Unterrichtstage (PDF, Datei `Lesson_….pdf`)** – daraus entstehen die Spalten: jeder Tag mit Unterricht, mit
+   Beginn und Ende. Nur nötig, wenn sich der Stundenplan ändert.
+   1. **Unterricht → Klasse**
+   2. oben bei **Klassen** die Klasse wählen
+   3. bei **Zeitraum** „Aktuelles Schuljahr“ einstellen
+   4. unten **Bericht** → PDF, Datei speichern
+3. **Abwesenheiten (CSV, Datei `AbsenceList_….csv`)** – Fehlzeiten mit Grund und Status. Für einen neuen Stand
+   einfach erneut exportieren und einlesen: Der Zeitraum wird ersetzt.
+   1. **Klassenbuch → Abwesenheiten**
+   2. oben bei **Klasse** die Klasse wählen
+   3. bei **Zeitraum** „Aktuelles Schuljahr“ einstellen, bei **Status** „- Alle -“ lassen
+   4. unten **Berichte** → CSV, Datei speichern
 
 Danach: Tabelle mit allen Schultagen, Kürzeln und Farben (entschuldigt grün, Verspätung gelb, nicht entschuldigt rot,
 offen „|“), Kommentare beim Darüberfahren, PDF-Bericht (A4 quer) über den Knopf **PDF**.
@@ -56,9 +77,11 @@ und Webseiten im Browser kommen nicht an die Daten.
 
 ## Bauen
 
-Die Programmdateien baut GitHub Actions (`.github/workflows/abwesenheiten.yml`) auf Windows, macOS und Linux:
-unter **Actions → Abwesenheiten-Programm → Run workflow** starten; die Dateien stehen dann beim Lauf zum Download.
-Ein Tag `abwesenheiten-v…` (z. B. `abwesenheiten-v0.33.0`) legt zusätzlich ein Release mit allen drei Dateien an.
+Die Programmdateien baut GitHub Actions (`.github/workflows/abwesenheiten.yml`) auf Windows, macOS und Linux,
+testet sie und startet sie einmal zur Probe. Bei einem Pull Request liegen die Dateien nur beim Lauf unter **Actions**;
+nach jeder Änderung auf `main` (oder **Actions → Abwesenheiten-Programm → Run workflow** auf `main`) wird das
+Release `abwesenheiten-v<Version>` angelegt bzw. seine Dateien ersetzt und als neuestes Release markiert – darauf
+zeigen die festen Links unter „Download“. Text der Release-Seite: `standalone/DOWNLOAD.md`.
 
 Von Hand (auf dem jeweiligen Zielsystem, im Repo-Ordner):
 

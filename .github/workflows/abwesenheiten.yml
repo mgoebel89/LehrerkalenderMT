@@ -1,11 +1,21 @@
 # Baut das Programm "Abwesenheiten (WebUntis)" fuer Windows, macOS und Linux (standalone/README.md).
-# Ergebnis: unter "Actions" beim jeweiligen Lauf als Download; bei einem Tag abwesenheiten-v* zusaetzlich als Release.
+# Pull Request: nur bauen und pruefen (Dateien beim Lauf unter "Actions").
+# main (bzw. "Run workflow" auf main): zusaetzlich Download-Release "abwesenheiten-v<VERSION>" anlegen oder dessen
+# Dateien ersetzen; es ist das neueste Release, die festen Links in standalone/README.md zeigen darauf.
 name: Abwesenheiten-Programm
 
 on:
   workflow_dispatch:
   push:
-    tags: ["abwesenheiten-v*"]
+    branches: [main]
+    paths:
+      - "app/**"
+      - "web/aw-app.*"
+      - "web/abwesenheiten.js"
+      - "web/gemeinsam.js"
+      - "web/stil.css"
+      - "standalone/**"
+      - ".github/workflows/abwesenheiten.yml"
   pull_request:
     paths:
       - "app/standalone.py"
@@ -58,20 +68,28 @@ jobs:
           path: dist/*
 
   veroeffentlichen:
-    if: startsWith(github.ref, 'refs/tags/abwesenheiten-v')
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: bauen
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: pakete
-      - name: Release
+      - name: Download-Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          version=$(python3 -c "import re; print(re.search(r'VERSION = \"(.+?)\"', open('app/__init__.py').read()).group(1))")
+          tag="abwesenheiten-v$version"
           mv pakete/Abwesenheiten-Windows/Abwesenheiten.exe pakete/Abwesenheiten-Windows.exe
-          gh release create "${{ github.ref_name }}" --repo "${{ github.repository }}" --title "Abwesenheiten ${{ github.ref_name }}" \
-            --notes "Abwesenheiten (WebUntis) als eigenes Programm. Anleitung: standalone/README.md" \
-            pakete/Abwesenheiten-Windows.exe pakete/Abwesenheiten-macOS/*.tar.gz pakete/Abwesenheiten-Linux/*.tar.gz
+          dateien="pakete/Abwesenheiten-Windows.exe pakete/Abwesenheiten-macOS/Abwesenheiten-macOS.tar.gz pakete/Abwesenheiten-Linux/Abwesenheiten-Linux.tar.gz"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" $dateien --clobber
+            gh release edit "$tag" --notes-file standalone/DOWNLOAD.md --latest
+          else
+            gh release create "$tag" $dateien --target "$GITHUB_SHA" --title "Abwesenheiten (WebUntis) $version" \
+              --notes-file standalone/DOWNLOAD.md --latest
+          fi

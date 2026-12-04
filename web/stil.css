@@ -662,3 +662,5 @@ thead .aw-summe { white-space: normal !important; font-size: .85em; line-height:
   .aw-schritte { grid-template-columns: minmax(0, 1fr); }
   .aw-schritt.spaeter .aw-schritt-inhalt > .klein { display: none; }
 }
+.aw-wichtig { display: flex; gap: 8px; align-items: center; background: #fdf1dc !important; border-color: var(--gelb) !important; color: #6b4500; font-weight: 600; }
+.aw-wichtig .symbol { width: 18px; height: 18px; flex: none; fill: #b07000; }

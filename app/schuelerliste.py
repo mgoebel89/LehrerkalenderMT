@@ -230,7 +230,7 @@ def klassen_in_csv(text):
     kopf = [re.sub(r"[^a-z]", "", (k or "").lower()) for k in next(leser, [])]
     spalte = {f: kopf.index(n) for f, namen in SPALTEN.items() for n in reversed(namen) if n in kopf}
     if "nachname" not in spalte:
-        raise SchuelerFehler("In der Datei fehlt die Spalte „Nachname“ (WebUntis: Stammdaten → Schüler → Export).")
+        raise SchuelerFehler("In der Datei fehlt die Spalte „Nachname“ (WebUntis: Stammdaten → Schüler*innen → Berichte → CSV).")
     anzahl = {}
     if "klasse" not in spalte:
         return anzahl
@@ -266,7 +266,7 @@ def csv_einlesen(con, lid, kid, text, heute=None, klasse_in_datei=None):
                 break
     if "nachname" not in spalte:
         raise SchuelerFehler("In der Datei fehlt die Spalte „Nachname“ (Moodle: Teilnehmer/innen → Download als CSV; "
-                             "WebUntis: Stammdaten → Schüler → Export).")
+                             "WebUntis: Stammdaten → Schüler*innen → Berichte → CSV).")
     klassenname = con.execute("SELECT name FROM klasse WHERE id = ?", (kid,)).fetchone()["name"]
     vorhanden = liste(con, lid, kid)
     nach_mail = {s["email"].lower(): s for s in vorhanden if s["email"]}

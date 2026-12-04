@@ -13,27 +13,32 @@ const AW = (() => {
   let aktuell = null;        // {A, K}: was gerade angezeigt wird
   let offen = null;          // in der fertigen Fuehrung aufgeklappter Schritt
 
-  // Wege in WebUntis (je nach Schule und Rechten koennen die Menues etwas anders heissen)
+  // Wege in WebUntis (Stand WebUntis 2026/27). wichtig: steht hervorgehoben ueber den Schritten.
   const SCHRITTE = [
-    { id: 'schueler', titel: 'Schülerliste', datei: 'CSV-Datei', accept: '.csv,.txt,text/csv,text/plain',
+    { id: 'schueler', titel: 'Klassenliste', datei: 'CSV-Datei', accept: '.csv,.txt,text/csv,text/plain',
       wozu: 'Legt die Klasse mit allen Schüler*innen an. Nur Name, Vorname und Klasse werden übernommen.',
-      wege: ['In WebUntis die Liste der Schüler*innen öffnen (Stammdaten → Schüler*innen).',
-        'Oben nach der Klasse filtern.',
-        'Über das Export-Symbol die Liste als CSV speichern.'],
+      wege: ['Stammdaten → Schüler*innen öffnen.',
+        'Oben bei „Klasse“ die Klasse wählen.',
+        'Bei „Schuljahr“ „Aktuelles Schuljahr“ einstellen.',
+        'Unten „Berichte“ → CSV wählen und die Datei speichern.'],
       tipp: 'Mehrere Klassen in einer Datei gehen auch: Beim Einlesen wählst du die Klassen aus.' },
-    { id: 'unterricht', titel: 'Unterrichtstage', datei: 'PDF „Unterricht der Klasse“ (Lesson_….pdf)', accept: '.pdf,.csv,.txt,application/pdf,text/csv,text/plain',
+    { id: 'unterricht', titel: 'Unterrichtstage', datei: 'PDF (Lesson_….pdf)', accept: '.pdf,.csv,.txt,application/pdf,text/csv,text/plain',
       wozu: 'Daraus entstehen die Spalten der Liste: jeder Tag, an dem die Klasse Unterricht hat, mit Beginn und Ende.',
-      wege: ['In WebUntis Klassenbuch → Berichte öffnen.',
-        'Den Bericht „Unterricht der Klasse“ wählen, die Klasse und als Zeitraum das ganze Schuljahr einstellen.',
-        'Als PDF erzeugen und speichern (Datei Lesson_….pdf).'],
+      wege: ['Unterricht → Klasse öffnen.',
+        'Oben bei „Klassen“ die Klasse wählen.',
+        'Bei „Zeitraum“ „Aktuelles Schuljahr“ einstellen.',
+        'Unten „Bericht“ anklicken, PDF wählen und die Datei speichern.'],
       tipp: 'Nur nötig, wenn sich der Stundenplan ändert – z. B. einmal pro Halbjahr.' },
     { id: 'abwesenheiten', titel: 'Abwesenheiten', datei: 'CSV (AbsenceList_….csv)', accept: '.csv,.txt,text/csv,text/plain',
       wozu: 'Die Fehlzeiten mit Grund und Status (entschuldigt, nicht entschuldigt, offen).',
-      wege: ['In WebUntis Klassenbuch → Berichte öffnen.',
-        'Den Bericht „Abwesenheiten“ wählen, die Klasse und den Zeitraum (z. B. Schuljahresbeginn bis heute) einstellen.',
-        'Als CSV speichern (Datei AbsenceList_….csv).'],
+      wege: ['Klassenbuch → Abwesenheiten öffnen.',
+        'Oben bei „Klasse“ die Klasse wählen.',
+        'Bei „Zeitraum“ „Aktuelles Schuljahr“ einstellen.',
+        'Bei „Status“ „- Alle -“ lassen.',
+        'Unten „Berichte“ → CSV wählen und die Datei speichern.'],
       tipp: 'Für einen neuen Stand einfach wieder exportieren und einlesen: Der Zeitraum wird ersetzt.' },
   ];
+  const WICHTIG = 'Wichtig: Bei allen drei Exporten in WebUntis als Zeitraum bzw. Schuljahr „Aktuelles Schuljahr“ einstellen.';
 
   const datum = iso => iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4) : '';
 
@@ -66,14 +71,14 @@ const AW = (() => {
       const text = pdf ? null : await textLesen(f);
       let art = erkennen(f.name, text);
       if (!art) {
-        if (!erwartet) throw new Error('„' + f.name + '“ ist keine der drei WebUntis-Dateien (Schülerliste, Unterricht der Klasse, Abwesenheiten).');
+        if (!erwartet) throw new Error('„' + f.name + '“ ist keine der drei WebUntis-Dateien (Klassenliste, Unterrichtstage, Abwesenheiten).');
         art = erwartet;
       } else if (erwartet && art !== erwartet) {
         L.meldung('„' + f.name + '“ ist die Datei für „' + SCHRITTE.find(s => s.id === art).titel + '“ – sie wird dort eingelesen.');
       }
       if (art === 'schueler') return await schuelerEinlesen(f, text);
       await ladeVorgang;   // nach dem vorigen Einlesen wird noch neu geladen
-      if (!aktuell || !aktuell.A) throw new Error('Bitte zuerst die Schülerliste einlesen: Sie legt die Klasse an.');
+      if (!aktuell || !aktuell.A) throw new Error('Bitte zuerst die Klassenliste einlesen: Sie legt die Klasse an.');
       if (art === 'unterricht') return await Abwesenheiten.unterrichtEinlesen(f, aktuell.A, laden);
       return await Abwesenheiten.hochladen(f, aktuell.A.klasse.id, laden);
     } catch (e) {
@@ -119,7 +124,7 @@ const AW = (() => {
         return { klassen };
       };
     }
-    const r = await L.dialog({ titel: 'Schülerliste einlesen', knopf: 'Einlesen', inhalt,
+    const r = await L.dialog({ titel: 'Klassenliste einlesen', knopf: 'Einlesen', inhalt,
       speichern: () => L.api('POST', '/api/aw/schueler/einlesen', Object.assign({ text }, werte())) });
     if (!r) return;
     const k = r.klassen;
@@ -140,7 +145,7 @@ const AW = (() => {
 
   function anleitung(s) {
     return el('div', { class: 'aw-anleitung' },
-      el('b', { text: 'So geht’s in WebUntis:' }),
+      el('b', { text: 'So geht’s in WebUntis (für das ganze Schuljahr):' }),
       el('ol', {}, s.wege.map(w => el('li', { text: w }))),
       el('p', { class: 'leise klein', text: s.tipp }));
   }
@@ -171,7 +176,8 @@ const AW = (() => {
     }));
     return el('section', { class: 'karte aw-fuehrung', 'aria-label': 'Anleitung' }, kopf,
       fertig ? el('p', { class: 'leise klein', text: 'Für einen neuen Stand die Abwesenheiten in WebUntis wieder exportieren und hier einlesen – oder die Datei einfach ins Fenster ziehen.' })
-        : el('p', { class: 'leise klein', text: 'Die Daten kommen aus drei Exporten in WebUntis. Sie bleiben nur auf diesem Rechner. Die Anwesenheit wird weiter in WebUntis geführt.' }),
+        : [el('p', { class: 'leise klein', text: 'Die Daten kommen aus drei Exporten in WebUntis. Sie bleiben nur auf diesem Rechner. Die Anwesenheit wird weiter in WebUntis geführt.' }),
+          el('div', { class: 'banner warnung klein aw-wichtig' }, L.symbol('warnung'), el('span', { text: WICHTIG }))],
       schritte);
   }
 
@@ -201,14 +207,14 @@ const AW = (() => {
     leer: () => el('div', { class: 'stapel' },
       el('div', { class: 'aw-willkommen' },
         el('h1', { text: 'Willkommen!' }),
-        el('p', { text: 'Dieses Programm zeigt die Abwesenheiten einer Klasse aus WebUntis als übersichtliche Liste – mit Verspätungen, Kommentaren und PDF-Bericht. Los geht’s mit der Schülerliste.' })),
+        el('p', { text: 'Dieses Programm zeigt die Abwesenheiten einer Klasse aus WebUntis als übersichtliche Liste – mit Verspätungen, Kommentaren und PDF-Bericht. Los geht’s mit der Klassenliste.' })),
       fuehrungKarte(null)),
     oben: (A, neu, K) => {
       aktuell = { A, K };
       return fuehrung ? fuehrungKarte(A) : null;
     },
-    extra: () => el('button', { type: 'button', title: 'Schülerliste aus WebUntis (CSV): legt Klassen an bzw. aktualisiert sie', onclick: () => waehlen(SCHRITTE[0].accept, 'schueler') },
-      L.symbol('klassen'), 'Schülerliste einlesen'),
+    extra: () => el('button', { type: 'button', title: 'Klassenliste aus WebUntis (CSV): legt Klassen an bzw. aktualisiert sie', onclick: () => waehlen(SCHRITTE[0].accept, 'schueler') },
+      L.symbol('klassen'), 'Klassenliste einlesen'),
   };
 
   let ladeVorgang = Promise.resolve();
@@ -236,7 +242,7 @@ const AW = (() => {
   async function klasseEntfernen(A) {
     const ok = await L.dialog({
       titel: 'Klasse entfernen?', knopf: 'Entfernen', gefaehrlich: true,
-      inhalt: el('p', { text: 'Die Klasse ' + A.klasse.name + ' wird mit Schülerliste, Unterrichtstagen und Abwesenheiten aus diesem Programm entfernt. In WebUntis bleibt alles erhalten.' }),
+      inhalt: el('p', { text: 'Die Klasse ' + A.klasse.name + ' wird mit Klassenliste, Unterrichtstagen und Abwesenheiten aus diesem Programm entfernt. In WebUntis bleibt alles erhalten.' }),
       speichern: () => L.api('POST', '/api/aw/klasse/loeschen', { klasse_id: A.klasse.id }),
     });
     if (!ok) return;
