@@ -1,0 +1,95 @@
+# Baut das Programm "Abwesenheiten (WebUntis)" fuer Windows, macOS und Linux (standalone/README.md).
+# Pull Request: nur bauen und pruefen (Dateien beim Lauf unter "Actions").
+# main (bzw. "Run workflow" auf main): zusaetzlich Download-Release "abwesenheiten-v<VERSION>" anlegen oder dessen
+# Dateien ersetzen; es ist das neueste Release, die festen Links in standalone/README.md zeigen darauf.
+name: Abwesenheiten-Programm
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "web/aw-app.*"
+      - "web/abwesenheiten.js"
+      - "web/gemeinsam.js"
+      - "web/stil.css"
+      - "standalone/**"
+      - ".github/workflows/abwesenheiten.yml"
+  pull_request:
+    paths:
+      - "app/standalone.py"
+      - "app/abwesenheiten.py"
+      - "app/schuelerliste.py"
+      - "web/aw-app.*"
+      - "web/abwesenheiten.js"
+      - "standalone/**"
+      - ".github/workflows/abwesenheiten.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  bauen:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Abwesenheiten-Windows
+          - os: macos-latest
+            name: Abwesenheiten-macOS
+          - os: ubuntu-22.04
+            name: Abwesenheiten-Linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pakete
+        run: python -m pip install pyinstaller pypdf tzdata
+      - name: Tests
+        run: python -m unittest discover -s tests -p "test_standalone.py"
+      - name: Bauen
+        run: pyinstaller --noconfirm standalone/abwesenheiten.spec
+      - name: Rauchtest (Windows)
+        if: runner.os == 'Windows'
+        run: python standalone/rauchtest.py dist/Abwesenheiten.exe
+      - name: Rauchtest und Packen (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          python standalone/rauchtest.py dist/Abwesenheiten
+          tar -czf dist/${{ matrix.name }}.tar.gz -C dist Abwesenheiten
+          rm dist/Abwesenheiten
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+
+  veroeffentlichen:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: bauen
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: pakete
+      - name: Download-Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c "import re; print(re.search(r'VERSION = \"(.+?)\"', open('app/__init__.py').read()).group(1))")
+          tag="abwesenheiten-v$version"
+          mv pakete/Abwesenheiten-Windows/Abwesenheiten.exe pakete/Abwesenheiten-Windows.exe
+          dateien="pakete/Abwesenheiten-Windows.exe pakete/Abwesenheiten-macOS/Abwesenheiten-macOS.tar.gz pakete/Abwesenheiten-Linux/Abwesenheiten-Linux.tar.gz"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" $dateien --clobber
+            gh release edit "$tag" --notes-file standalone/DOWNLOAD.md --latest
+          else
+            gh release create "$tag" $dateien --target "$GITHUB_SHA" --title "Abwesenheiten (WebUntis) $version" \
+              --notes-file standalone/DOWNLOAD.md --latest
+          fi
