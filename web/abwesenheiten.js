@@ -117,7 +117,7 @@ const Abwesenheiten = (() => {
   function legende() {
     const muster = (klasse, text, erklaerung) => el('span', { class: 'aw-leg' }, el('span', { class: 'aw-muster ' + klasse, text }), erklaerung);
     return el('div', { class: 'aw-legende' },
-      muster('da', '·', 'den ganzen Tag da'), muster('offen', '–', 'Abwesenheit offen'), muster('gelb', 'V12', 'Verspätung in Minuten'),
+      muster('da', '·', 'den ganzen Tag da'), muster('offen', '|', 'Abwesenheit offen'), muster('gelb', 'V12', 'Verspätung in Minuten, entschuldigt (rot: nicht entschuldigt, grau: offen)'),
       muster('gruen', 'K', 'entschuldigt (Kürzel aus WebUntis, längere Wörter auf 2 Buchstaben gekürzt)'), muster('rot', 'K', 'nicht entschuldigt'), muster('gruen', 'K½', 'nur ein Teil des Tages'),
       muster('kommentar', '', 'mit Kommentar: darüberfahren oder antippen'), muster('unbekannt', '', 'kein Bericht für diesen Tag'));
   }
