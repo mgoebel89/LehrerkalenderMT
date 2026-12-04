@@ -85,8 +85,9 @@ const Abwesenheiten = (() => {
       monate.map((m, i) => el('th', { class: 'aw-monat' + (i ? ' neu-monat' : ''), colspan: m.n }, el('span', { text: m.n > 2 ? m.name : m.name.slice(0, 3) }))),
       summen.map(([, t, titel], i) => el('th', { class: 'aw-summe' + (i ? '' : ' erste'), rowspan: 2, scope: 'col', title: titel, text: t })));
     const kopf2 = el('tr', {}, tage.map((t, i) => el('th', {
-      class: 'aw-tag' + (monatsanfang[i] && i ? ' neu-monat' : '') + (t.datum === A.heute ? ' heute' : '') + (t.abgedeckt ? '' : ' unbekannt'),
-      scope: 'col', title: L.tag(t.datum, true) + (t.beginn ? ' · ' + t.beginn + '–' + t.ende : '') + (t.abgedeckt ? '' : ' · von keinem eingelesenen Bericht abgedeckt'),
+      class: 'aw-tag' + (monatsanfang[i] && i ? ' neu-monat' : '') + (t.datum === A.heute ? ' heute' : '') + (t.abgedeckt ? '' : ' unbekannt') + (t.extra ? ' extra' : ''),
+      scope: 'col', title: L.tag(t.datum, true) + (t.beginn ? ' · ' + t.beginn + '–' + t.ende : '') + (t.abgedeckt ? '' : ' · von keinem eingelesenen Bericht abgedeckt')
+        + (t.extra ? ' · kein regulärer Schultag, aber eine Abwesenheit eingetragen' : ''),
     }, el('span', { class: 'aw-wt', text: L.tag(t.datum).slice(0, 2) }), el('span', { text: t.datum.slice(8, 10) }))));
     const zeilen = A.schueler.map(s => {
       const name = s.id ? el('a', { href: '#klassen-schueler-' + s.id }, Fotos.mitName(s, 22, false)) : el('span', { class: 'aw-fremd', title: 'Steht im WebUntis-Bericht, aber nicht in der Schülerliste dieser Klasse', text: s.name });
@@ -160,6 +161,36 @@ const Abwesenheiten = (() => {
     fertig();
   }
 
+  // Schultage aus dem WebUntis-Bericht "Unterricht der Klasse" (PDF oder CSV): gehen den Stundenplaenen vor
+  async function unterrichtEinlesen(f, A, fertig) {
+    const roh = await new Promise((ok, fehler) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => fehler(new Error('Datei nicht lesbar.')); r.readAsDataURL(f); });
+    const P = await L.api('POST', '/api/abwesenheiten/schultage/pruefen', { klasse_id: A.klasse.id, datei: roh });
+    const wochen = Object.entries(P.wochentage).map(([w, n]) => n + '× ' + w).join(', ');
+    const r = await L.dialog({
+      titel: P.passend ? 'Unterrichtstage übernehmen?' : 'Richtige Klasse?', knopf: P.passend ? 'Übernehmen' : 'Ja, übernehmen',
+      inhalt: el('div', { class: 'stapel', style: 'gap:10px' },
+        el('p', { class: 'leise klein', text: f.name }),
+        P.passend ? null : el('div', { class: 'banner warnung klein' }, 'Der Bericht gehört zur Klasse ', el('b', { text: P.klasse_datei }),
+          ', im Kalender heißt sie ', el('b', { text: P.klasse }), '. Bist du sicher, dass das die richtige Klasse ist?'),
+        el('p', {}, el('b', { text: P.tage + ' Schultage' }), ' (' + P.stunden + ' Stunden, ' + wochen + ') vom ' + datum(P.von) + ' bis ' + datum(P.bis) + '.'),
+        el('p', { class: 'klein', text: 'In diesem Zeitraum zählen für die Abwesenheiten von ' + P.klasse + ' nur noch diese Tage, mit Beginn und Ende aus WebUntis. '
+          + (P.vorher ? 'Die bisher eingelesenen Unterrichtstage werden ersetzt.' : 'Bisher kamen die Tage aus den Stundenplänen der Lehrkräfte.') })),
+      speichern: () => L.api('POST', '/api/abwesenheiten/schultage/einlesen', { klasse_id: A.klasse.id, datei: roh, dateiname: f.name, bestaetigt: !P.passend }),
+    });
+    if (!r) return;
+    L.meldung(r.tage + ' Schultage aus WebUntis übernommen.');
+    fertig();
+  }
+
+  async function schultageEntfernen(A, fertig) {
+    const ok = await L.dialog({
+      titel: 'Unterrichtstage entfernen?', knopf: 'Entfernen', gefaehrlich: true,
+      inhalt: el('p', { text: 'Die aus WebUntis eingelesenen Unterrichtstage von ' + A.klasse.name + ' werden entfernt. Danach gelten wieder die Stundenpläne der Lehrkräfte.' }),
+      speichern: () => L.api('POST', '/api/abwesenheiten/schultage/loeschen', { klasse_id: A.klasse.id }),
+    });
+    if (ok) fertig();
+  }
+
   async function entfernen(A, fertig) {
     const ok = await L.dialog({
       titel: 'Abwesenheiten entfernen?', knopf: 'Entfernen', gefaehrlich: true,
@@ -195,6 +226,17 @@ const Abwesenheiten = (() => {
       datei.value = '';
       if (f) { try { await hochladen(f, A.klasse.id, neu); } catch (e) { L.meldung(e.message, true); } }
     } });
+    const unterricht = el('input', { type: 'file', accept: '.pdf,.csv,.txt,application/pdf,text/csv,text/plain', hidden: true, onchange: async () => {
+      const f = unterricht.files[0];
+      unterricht.value = '';
+      if (f) { try { await unterrichtEinlesen(f, A, neu); } catch (e) { L.meldung(e.message, true); } }
+    } });
+    const st = A.schultage;
+    const quelle = st
+      ? el('span', {}, 'Schultage aus WebUntis („Unterricht der Klasse ' + (st.klasse_datei || A.klasse.name) + '“, ' + st.tage + ' Tage vom ' + kurzDatum(st.von) + ' bis ' + datum(st.bis)
+        + ', eingelesen am ' + datum(st.zeit.slice(0, 10)) + (st.wer ? ' von ' + st.wer : '') + ') · ',
+        el('a', { href: '#', onclick: ev => { ev.preventDefault(); schultageEntfernen(A, neu); } }, 'entfernen'))
+      : el('span', { text: 'Schultage aus den Stundenplänen der Lehrkräfte. Genauer: in WebUntis den Bericht „Unterricht der Klasse“ als PDF exportieren und mit „Unterrichtstage einlesen“ übernehmen.' });
     const letzter = A.importe[0];
     const stand = letzter
       ? 'Stand: Bericht vom ' + datum(letzter.zeit.slice(0, 10)) + ' (' + kurzDatum(letzter.von) + '–' + datum(letzter.bis) + ')' + (letzter.wer ? ', eingelesen von ' + letzter.wer : '')
@@ -203,14 +245,17 @@ const Abwesenheiten = (() => {
     L.setzen(ort,
       el('div', { class: 'zeile' }, auswahl, el('span', { class: 'zeile', style: 'flex-wrap:nowrap;gap:6px' }, von, el('span', { class: 'leise', text: '–' }), bis),
         (zustand.von || zustand.bis) ? el('button', { type: 'button', class: 'leicht klein', onclick: () => { zustand.von = zustand.bis = ''; neu(); } }, 'Schuljahr bis heute') : null,
-        el('span', { class: 'rechts zeile' }, datei,
+        el('span', { class: 'rechts zeile' }, datei, unterricht,
+          el('button', { type: 'button', title: 'Bericht „Unterricht der Klasse“ aus WebUntis (PDF oder CSV): daraus werden die Schultage übernommen',
+            onclick: () => unterricht.click() }, L.symbol('kalender'), 'Unterrichtstage einlesen'),
           el('button', { type: 'button', disabled: A.tage.length ? null : true, title: 'Die Tabelle mit allen Kommentaren als PDF (A4 quer)',
             onclick: () => L.ansehen('/api/abwesenheiten/bericht.pdf?klasse=' + A.klasse.id + '&von=' + A.von + '&bis=' + A.bis).catch(e => L.meldung(e.message, true)) },
             L.symbol('formular'), 'PDF'),
-          el('button', { type: 'button', class: 'haupt', title: 'Bericht „Abwesenheiten“ aus WebUntis als CSV', onclick: () => datei.click() }, L.symbol('hoch'), 'WebUntis-Bericht einlesen'))),
+          el('button', { type: 'button', class: 'haupt', title: 'Bericht „Abwesenheiten“ aus WebUntis als CSV', onclick: () => datei.click() }, L.symbol('hoch'), 'Abwesenheiten einlesen'))),
       el('p', { class: 'leise klein' }, stand ? stand + ' · ' : '', 'Nur zur Übersicht: Die Anwesenheit wird ausschließlich in WebUntis geführt. Ein neuer Bericht ersetzt den gewählten Zeitraum.'),
-      !A.importe.length ? el('div', { class: 'banner klein' }, 'Für ', el('b', { text: A.klasse.name }), ' ist noch kein Bericht eingelesen. In WebUntis den Bericht „Abwesenheiten“ der Klasse für den gewünschten Zeitraum als CSV exportieren (Datei AbsenceList_….csv) und hier mit „WebUntis-Bericht einlesen“ hochladen.') : null,
-      !A.tage.length ? el('div', { class: 'leer', text: 'In diesem Zeitraum hat die Klasse laut den Stundenplänen keinen Unterricht.' })
+      el('p', { class: 'leise klein', style: 'margin-top:-6px' }, quelle),
+      !A.importe.length ? el('div', { class: 'banner klein' }, 'Für ', el('b', { text: A.klasse.name }), ' ist noch kein Bericht eingelesen. In WebUntis den Bericht „Abwesenheiten“ der Klasse für den gewünschten Zeitraum als CSV exportieren (Datei AbsenceList_….csv) und hier mit „Abwesenheiten einlesen“ hochladen.') : null,
+      !A.tage.length ? el('div', { class: 'leer', text: st ? 'In diesem Zeitraum hat die Klasse laut WebUntis keinen Unterricht.' : 'In diesem Zeitraum hat die Klasse laut den Stundenplänen keinen Unterricht.' })
         : A.schueler.length ? tabelle(A) : el('div', { class: 'leer', text: 'Die Schülerliste der Klasse ist leer.' }),
       A.tage.length ? legende() : null,
       A.importe.length ? el('div', { class: 'zeile leise klein' }, A.tage.length + ' Schultage · ' + fehl + ' Fehltage in der Klasse',
