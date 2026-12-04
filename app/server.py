@@ -21,7 +21,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, abos, beobachtungen, db, exporte, formulare, fotoimport, fotos, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, qr, schuelerliste, schule, stundenplan, totp, updates, vpn, wiederherstellung
+from . import VERSION, abos, abwesenheiten, beobachtungen, db, exporte, formulare, fotoimport, fotos, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, qr, schuelerliste, schule, stundenplan, totp, updates, vpn, wiederherstellung
 
 BASIS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(BASIS, "web")
@@ -36,7 +36,7 @@ COOKIE = "lkmt"
 KOPF = "X-Lehrerkalender"
 MAX_BODY = 1024 * 1024
 MAX_BODY_GROSS = 16 * 1024 * 1024        # Fotos und Skizzen der Unterrichtsbesuche (Base64)
-GROSSE_ANFRAGEN = re.compile(r"/api/ub/eintraege/\d+/(foto|skizze)|/api/schueler/fotoimport/(analyse|uebernehmen)")
+GROSSE_ANFRAGEN = re.compile(r"/api/ub/eintraege/\d+/(foto|skizze)|/api/schueler/fotoimport/(analyse|uebernehmen)|/api/abwesenheiten/(pruefen|einlesen)")
 UB_SEITEN = {"": "ub-uebersicht.html", "/einstellungen": "ub-einstellungen.html", "/besuch": "ub-besuch.html", "/erfassen": "ub-erfassen.html"}
 SEITEN = {"/anmelden": "anmelden.html", "/app": "app.html", "/einrichtung": "einrichtung.html", "/einladung": "einladung.html"}
 STATISCH = re.compile(r"/static/([a-z0-9_-]+\.(css|js|svg|png|ico))")
@@ -255,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
         except (konten.KontoFehler, grunddaten.GrunddatenFehler, notenschluessel.SchluesselFehler, qr.QrFehler,
                 stundenplan.StundenplanFehler, planung.PlanungFehler, abos.AboFehler, pruefungen.PruefungFehler,
                 updates.UpdateFehler, schule.SchuleFehler, formulare.FormularFehler, vpn.VpnFehler, kollegium.KollegiumFehler,
-                wiederherstellung.WiederherstellungFehler, schuelerliste.SchuelerFehler, beobachtungen.BeobachtungFehler, fotoimport.ImportFehler) as f:
+                wiederherstellung.WiederherstellungFehler, schuelerliste.SchuelerFehler, beobachtungen.BeobachtungFehler, fotoimport.ImportFehler, abwesenheiten.AbwesenheitFehler) as f:
             self.fehler(400, str(f))
         except (BrokenPipeError, ConnectionResetError, ssl.SSLError, socket.timeout):
             pass
@@ -1047,6 +1047,34 @@ def api_moodle_csv(h, con, daten):
     h.antwort(200, r)
 
 
+def api_abwesenheiten(h, con, daten):
+    k = h.konto(con)
+    h.antwort(200, abwesenheiten.uebersicht(con, k["id"], _ganzzahl(h.abfrage("klasse")), h.abfrage("von") or None, h.abfrage("bis") or None))
+
+
+def api_abwesenheiten_pruefen(h, con, daten):
+    k = h.konto(con)
+    h.antwort(200, abwesenheiten.pruefen(con, k["id"], _ganzzahl(daten.get("klasse_id")), daten.get("text"), daten.get("dateiname") or ""))
+
+
+def api_abwesenheiten_einlesen(h, con, daten):
+    k = h.konto(con)
+    with db.transaktion(con):
+        r = abwesenheiten.einlesen(con, k["id"], _ganzzahl(daten.get("klasse_id")), daten.get("text"), daten.get("von"), daten.get("bis"),
+                                   klasse_in_datei=daten.get("klasse_in_datei") or None, dateiname=daten.get("dateiname") or "")
+        db.protokoll(con, k["kuerzel"], "abwesenheiten_eingelesen", klasse_id=daten.get("klasse_id"), von=daten.get("von"),
+                     bis=daten.get("bis"), eintraege=r["eintraege"])
+    h.antwort(200, r)
+
+
+def api_abwesenheiten_loeschen(h, con, daten):
+    k = h.konto(con)
+    with db.transaktion(con):
+        n = abwesenheiten.loeschen(con, k["id"], _ganzzahl(daten.get("klasse_id")))
+        db.protokoll(con, k["kuerzel"], "abwesenheiten_geloescht", klasse_id=daten.get("klasse_id"), eintraege=n)
+    h.antwort(200, {"geloescht": n})
+
+
 def api_schueler_zusammenfuehren(h, con, daten):
     k = h.konto(con)
     with db.transaktion(con):
@@ -1682,6 +1710,10 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("POST", r"/api/schueler/" + ID + "/loeschen", _schueler_schritt("schueler_geloescht", lambda con, lid, d, i: schuelerliste.loeschen(con, lid, i))),
     ("POST", r"/api/schueler/moodle", api_moodle_csv),
     ("POST", r"/api/schueler/zusammenfuehren", api_schueler_zusammenfuehren),
+    ("GET", r"/api/abwesenheiten", api_abwesenheiten),
+    ("POST", r"/api/abwesenheiten/pruefen", api_abwesenheiten_pruefen),
+    ("POST", r"/api/abwesenheiten/einlesen", api_abwesenheiten_einlesen),
+    ("POST", r"/api/abwesenheiten/loeschen", api_abwesenheiten_loeschen),
     ("POST", r"/api/schueler/verschieden", api_schueler_verschieden),
     ("GET", r"/api/schueler/" + ID + "/foto", api_schueler_foto),
     ("POST", r"/api/schueler/" + ID + "/foto", api_schueler_foto_setzen),

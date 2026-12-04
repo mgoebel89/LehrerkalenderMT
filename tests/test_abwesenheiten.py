@@ -1,0 +1,106 @@
+"""Tests fuer 0.31.0: Abwesenheiten aus dem WebUntis-Bericht (app/abwesenheiten.py).
+Aufruf im Repo-Ordner:  python -m unittest discover -s tests
+"""
+import datetime
+import unittest
+
+from app import abwesenheiten, db, schuelerliste
+from test_kollegium import MitKollegin
+
+KOPF = ("Langname\tVorname\tID\tKlasse\tBeginndatum\tBeginnzeit\tEnddatum\tEndzeit\tUnterbrechungen\tAbwesenheitsgrund\t"
+        "Text/Grund\tEntschuldigungsnummer\tStatus\tEntschuldigungstext\tgemeldet von Schüler*in")
+HEUTE = datetime.date(2026, 12, 4)
+DATEI = "AbsenceList_20261204_0905.csv"
+
+
+def zeile(nach, vor, von, vz, bis, bz, grund, status, text="", klasse="BSMT 24", etext=""):
+    return "\t".join([nach, vor, "1234", klasse, von, vz, bis, bz, "", grund, text, "35", status, etext, "false"])
+
+
+BERICHT = "\r\n".join([
+    KOPF,
+    zeile("Wirth", "Björn", "18.11.2026", "07:45", "18.11.2026", "20:45", "K", "entsch."),
+    zeile("Wirth", "Björn", "23.11.2026", "07:45", "23.11.2026", "07:59", "V", "entsch."),
+    zeile("Albers", "Ahmet", "20.11.2026", "08:30", "20.11.2026", "09:15", "P", "nicht entsch."),
+    zeile("Albers", "Ahmet", "25.11.2026", "07:45", "30.11.2026", "20:45", "K", "offen", text="Attest folgt"),
+    zeile("Neu", "Xaver", "16.11.2026", "07:45", "16.11.2026", "20:45", "K", "entsch."),
+    zeile("Fremd", "Fritz", "18.11.2026", "07:45", "18.11.2026", "20:45", "K", "entsch.", klasse="FT 1"),
+]) + "\r\n"
+
+
+class Abwesenheiten(MitKollegin):
+    def setUp(self):
+        super().setUp()
+        with db.transaktion(self.con):
+            for nach, vor in (("Wirth", "Björn"), ("Albers", "Ahmet"), ("Clausen", "Clara")):
+                schuelerliste.speichern(self.con, self.lid, {"klasse_id": self.k24, "nachname": nach, "vorname": vor})
+
+    def einlesen(self, lid=None, text=BERICHT, von="2026-11-16", bis="2026-12-04", klasse="BSMT 24"):
+        with db.transaktion(self.con):
+            return abwesenheiten.einlesen(self.con, lid or self.lid, self.k24, text, von, bis, klasse_in_datei=klasse, dateiname=DATEI)
+
+    def test_lesen(self):
+        e = abwesenheiten.lesen(BERICHT)
+        self.assertEqual(len(e), 6)
+        self.assertEqual((e[0]["nachname"], e[0]["von_datum"], e[0]["von_zeit"], e[0]["status"]),
+                         ("Wirth", datetime.date(2026, 11, 18), "07:45", "entschuldigt"))
+        self.assertEqual([x["status"] for x in e[2:4]], ["nicht_entschuldigt", "offen"])
+        with self.assertRaises(abwesenheiten.AbwesenheitFehler):   # Schuelerliste statt Bericht
+            abwesenheiten.lesen("longName\tforeName\tklasse.name\nA\tB\tBSMT 24a\n")
+        self.assertEqual(abwesenheiten.exportdatum(DATEI), HEUTE)
+
+    def test_pruefen_mit_rueckfrage_zur_klasse(self):
+        p = abwesenheiten.pruefen(self.con, self.lid, self.k24, BERICHT, DATEI, heute=HEUTE)
+        self.assertEqual((p["klasse"], p["passend"], p["vorschlag"]), ("BSMT 24a", None, "BSMT 24"))
+        self.assertEqual(p["klassen"], ["BSMT 24", "FT 1"])
+        self.assertEqual((p["von"], p["bis"], p["eintraege"]), ("2026-11-16", "2026-12-04", 5))
+        with self.assertRaises(abwesenheiten.AbwesenheitFehler):   # ohne Bestaetigung nichts einlesen
+            self.einlesen(klasse=None)
+
+    def test_uebersicht(self):
+        r = self.einlesen()
+        self.assertEqual((r["eintraege"], r["ersetzt"], r["ohne_schueler"]), (5, 0, ["Neu, Xaver"]))
+        u = abwesenheiten.uebersicht(self.con, self.lid, self.k24, heute=HEUTE)
+        # Mo und Fr (gob), Mi (rei); Brueckentag 27.11. frei
+        self.assertEqual([t["datum"][5:] for t in u["tage"]],
+                         ["11-16", "11-18", "11-20", "11-23", "11-25", "11-30", "12-02", "12-04"])
+        s = {x["name"]: x for x in u["schueler"]}
+        self.assertEqual([x["name"] for x in u["schueler"]], ["Albers, Ahmet", "Clausen, Clara", "Wirth, Björn", "Neu, Xaver"])
+        w = s["Wirth, Björn"]["zellen"]
+        self.assertEqual((w["2026-11-18"]["kuerzel"], w["2026-11-18"]["farbe"]), ("K", "gruen"))
+        self.assertEqual(w["2026-11-23"]["kuerzel"], "V14")
+        a = s["Albers, Ahmet"]["zellen"]
+        self.assertEqual((a["2026-11-20"]["kuerzel"], a["2026-11-20"]["farbe"]), ("P½", "rot"))
+        self.assertEqual(sorted(i for i in a if a[i]["kuerzel"] == "–"), ["2026-11-25", "2026-11-30"])
+        self.assertTrue(a["2026-11-25"]["kommentar"])
+        self.assertEqual(a["2026-11-25"]["eintraege"][0]["text"], "Attest folgt")
+        self.assertEqual(s["Albers, Ahmet"]["summe"], {"fehltage": 3, "unentschuldigt": 1, "offen": 2, "verspaetungen": 0, "minuten": 0})
+        self.assertEqual(s["Wirth, Björn"]["summe"]["verspaetungen"], 1)
+        self.assertEqual(s["Clausen, Clara"]["zellen"], {})
+        self.assertTrue(s["Neu, Xaver"]["fremd"])
+        self.assertTrue(all(t["abgedeckt"] for t in u["tage"]))
+
+    def test_neuer_bericht_ersetzt_den_zeitraum(self):
+        self.einlesen()
+        neu = "\r\n".join([KOPF, zeile("Wirth", "Björn", "18.11.2026", "07:45", "18.11.2026", "20:45", "K", "entsch.")])
+        r = self.einlesen(text=neu, von="2026-11-18", bis="2026-11-23")
+        self.assertEqual((r["eintraege"], r["ersetzt"]), (1, 3))   # 18. (K), 20. (P), 23. (V) ersetzt
+        u = abwesenheiten.uebersicht(self.con, self.lid, self.k24, heute=HEUTE)
+        s = {x["name"]: x for x in u["schueler"]}
+        self.assertNotIn("2026-11-23", s["Wirth, Björn"]["zellen"])
+        self.assertIn("2026-11-25", s["Albers, Ahmet"]["zellen"])       # ausserhalb des Zeitraums bleibt
+        self.assertEqual(len(u["importe"]), 2)
+
+    def test_zugriff(self):
+        # Kollege rei hat die Klasse im Stundenplan: darf sehen und einlesen; eine fremde Lehrkraft nicht
+        self.einlesen(lid=self.rid)
+        self.assertTrue(abwesenheiten.uebersicht(self.con, self.rid, self.k24, heute=HEUTE)["schueler"])
+        with self.assertRaises(schuelerliste.SchuelerFehler):
+            abwesenheiten.uebersicht(self.con, self.rid, self.k25, heute=HEUTE)
+        with db.transaktion(self.con):
+            self.assertEqual(abwesenheiten.loeschen(self.con, self.lid, self.k24), 5)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM abwesenheit_import").fetchone()[0], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -680,6 +680,38 @@ MIGRATIONEN = [
     CREATE INDEX plan_spur_strang ON plan_spur (lehrkraft_id, klasse_id, schuljahr_id);
     ALTER TABLE plan_thema ADD COLUMN spur_id INTEGER REFERENCES plan_spur(id) ON DELETE SET NULL
     """,
+    # 29: Abwesenheiten aus WebUntis (0.31.0): je Klasse die Eintraege des Berichts "Abwesenheiten" (eine Zeile je
+    #     Eintrag, nur zur Anzeige) und die eingelesenen Zeitraeume. Gefuehrt wird die Anwesenheit nur in WebUntis.
+    """
+    CREATE TABLE abwesenheit_import (
+        id INTEGER PRIMARY KEY,
+        klasse_id INTEGER NOT NULL REFERENCES klasse(id) ON DELETE CASCADE,
+        von TEXT NOT NULL,
+        bis TEXT NOT NULL,
+        dateiname TEXT NOT NULL DEFAULT '',
+        eintraege INTEGER NOT NULL DEFAULT 0,
+        lehrkraft_id INTEGER REFERENCES lehrkraft(id) ON DELETE SET NULL,
+        zeit TEXT NOT NULL);
+    CREATE TABLE abwesenheit (
+        id INTEGER PRIMARY KEY,
+        klasse_id INTEGER NOT NULL REFERENCES klasse(id) ON DELETE CASCADE,
+        import_id INTEGER REFERENCES abwesenheit_import(id) ON DELETE SET NULL,
+        untis_id TEXT NOT NULL DEFAULT '',
+        nachname TEXT NOT NULL,
+        vorname TEXT NOT NULL DEFAULT '',
+        von_datum TEXT NOT NULL,
+        von_zeit TEXT NOT NULL DEFAULT '',
+        bis_datum TEXT NOT NULL,
+        bis_zeit TEXT NOT NULL DEFAULT '',
+        grund TEXT NOT NULL DEFAULT '',
+        text TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'offen' CHECK (status IN ('entschuldigt', 'nicht_entschuldigt', 'offen')),
+        status_text TEXT NOT NULL DEFAULT '',
+        entschuldigungstext TEXT NOT NULL DEFAULT '',
+        unterbrechungen TEXT NOT NULL DEFAULT '');
+    CREATE INDEX abwesenheit_klasse ON abwesenheit (klasse_id, von_datum);
+    CREATE INDEX abwesenheit_import_klasse ON abwesenheit_import (klasse_id, von)
+    """,
 ]
 
 

@@ -104,7 +104,8 @@ async function planungZeigen(reiter) {
 
 // --- Klassen: gemeinsame Schuelerliste je Klasse (mit Fotos) fuer alle Lehrkraefte der Klasse ---
 
-// #klassen = Schuelerliste, #klassen-beobachtungen = Klassenuebersicht, #klassen-schueler-<id> = Verlauf eines Schuelers
+// #klassen = Schuelerliste, #klassen-beobachtungen = Klassenuebersicht, #klassen-abwesenheiten = Abwesenheiten aus WebUntis,
+// #klassen-schueler-<id> = Verlauf eines Schuelers
 async function klassenZeigen(ziel) {
   titelSetzen('Klassen');
   const ort = el('div', { class: 'stapel' });
@@ -113,12 +114,14 @@ async function klassenZeigen(ziel) {
     L.setzen(inhalt, ort);
     return Beobachtungen.verlaufZeigen(ort, Number(schueler[1]));
   }
-  const reiter = ziel === 'klassen-beobachtungen' ? 'beobachtungen' : 'liste';
+  const reiter = ({ 'klassen-beobachtungen': 'beobachtungen', 'klassen-abwesenheiten': 'abwesenheiten' })[ziel] || 'liste';
   const tab = (id, hash, text, sym) => el('a', { class: 'knopf' + (reiter === id ? ' an' : ''), href: '#' + hash }, L.symbol(sym), text);
-  L.setzen(inhalt, el('div', { class: 'werkzeug' }, el('h1', { class: 'dreieck', text: reiter === 'beobachtungen' ? 'Beobachtungen' : 'Klassen' }),
+  L.setzen(inhalt, el('div', { class: 'werkzeug' }, el('h1', { class: 'dreieck', text: ({ beobachtungen: 'Beobachtungen', abwesenheiten: 'Abwesenheiten' })[reiter] || 'Klassen' }),
     el('div', { class: 'segment', role: 'group', 'aria-label': 'Klassen' },
-      tab('liste', 'klassen', 'Schülerliste', 'klassen'), tab('beobachtungen', 'klassen-beobachtungen', 'Beobachtungen', 'auge'))), ort);
+      tab('liste', 'klassen', 'Schülerliste', 'klassen'), tab('beobachtungen', 'klassen-beobachtungen', 'Beobachtungen', 'auge'),
+      tab('abwesenheiten', 'klassen-abwesenheiten', 'Abwesenheiten', 'kalender'))), ort);
   if (reiter === 'beobachtungen') await Beobachtungen.uebersichtZeigen(ort);
+  else if (reiter === 'abwesenheiten') await Abwesenheiten.zeigen(ort);
   else await Pruefungen.zeigen(ort, 'schueler');
 }
 
