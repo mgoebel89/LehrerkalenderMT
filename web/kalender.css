@@ -529,3 +529,8 @@ button.bo-wahl.an { background: var(--blau); border-color: var(--blau); color: #
 
 /* Kontextmenue per langem Antippen: keine Text-/Bildauswahl des Browsers */
 @media (pointer: coarse) { .mit-kontext { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
+
+/* Fotoliste einlesen (0.30.0): Karten in der Vorschau */
+.import-karte { cursor: default; }
+.import-karte.aus { opacity: .55; }
+.import-karte select { width: 100%; min-height: 34px; font-size: .85em; }

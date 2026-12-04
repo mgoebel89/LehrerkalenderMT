@@ -1134,6 +1134,7 @@ const Pruefungen = (() => {
       el('div', { class: 'zeile' }, auswahl, el('span', { class: 'leise klein', text: S.schueler.filter(s => s.aktiv).length + ' Schüler · ' + wer }),
         el('span', { class: 'rechts' }, ansicht, datei,
           el('button', { type: 'button', title: 'Alle Schüler der Klasse mit Foto zum Ausdrucken', onclick: () => L.ansehen('/api/schueler/fotoliste.pdf?klasse=' + listeKlasse).catch(e => L.meldung(e.message, true)) }, L.symbol('formular'), 'Fotoliste'),
+          el('button', { type: 'button', title: 'Fotos aus einer Fotoliste (PDF) übernehmen, z. B. aus einem Schulprogramm', onclick: () => Fotos.importieren(listeKlasse, schuelerZeigen) }, L.symbol('fotos'), 'Fotoliste einlesen'),
           el('button', { type: 'button', onclick: () => datei.click() }, L.symbol('hoch'), 'Moodle-CSV einlesen'),
           el('button', { type: 'button', class: 'haupt', onclick: () => schuelerDialog(null, gruppen) }, L.symbol('plus'), 'Schüler'))),
       el('p', { class: 'leise klein', text: 'Rechtsklick auf einen Schüler (am Tablet: lange tippen) öffnet ein Menü, z. B. „Beobachtung notieren“. Die Liste ist für alle Lehrkräfte dieser Klasse dieselbe: Namen, E-Mail und „in der Klasse“ ändert jede und jeder für alle. Deine Gruppeneinteilung, Prüfungen und Noten bleiben privat. Moodle: Kurs → Teilnehmer/innen → alle auswählen → „Download als CSV“; beim Einlesen kommen nur neue Schüler dazu, vorhandene Namen werden nie geändert.' }),

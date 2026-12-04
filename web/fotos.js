@@ -139,5 +139,64 @@ const Fotos = (() => {
     }));
   }
 
-  return { avatar, gross, mitName, aufnehmen, feld, raster };
+  // Fotoliste (PDF) einlesen (0.30.0): Server holt die Fotos heraus und schlaegt je Foto den Schueler vor; hier pruefen
+  // und auf einmal uebernehmen. Schueler mit Foto behalten es, ausser man setzt den Haken. nachher() nach dem Speichern.
+  async function importieren(kid, nachher) {
+    const datei = await new Promise(fertig => {
+      const input = el('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true });
+      input.addEventListener('change', () => { fertig(input.files[0] || null); input.remove(); });
+      input.addEventListener('cancel', () => { fertig(null); input.remove(); });
+      document.body.appendChild(input);
+      input.click();
+    });
+    if (!datei) return false;
+    L.meldung('Fotoliste wird ausgewertet …');
+    let A;
+    try {
+      const pdf = await new Promise((ok, fehler) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => fehler(new Error('Datei nicht lesbar.')); r.readAsDataURL(datei); });
+      A = await L.api('POST', '/api/schueler/fotoimport/analyse', { klasse_id: kid, pdf });
+    } catch (e) { L.meldung(e.message, true); return false; }
+    const hatFoto = new Set(A.schueler.filter(s => s.foto).map(s => s.id));
+    const zeilen = A.kandidaten.map(k => {
+      const wahl = el('select', { 'aria-label': 'Wer ist auf Foto ' + k.nr },
+        el('option', { value: '', text: '– niemand / nicht übernehmen –' }),
+        A.schueler.map(s => el('option', { value: s.id, text: s.name + (hatFoto.has(s.id) ? ' (hat Foto)' : '') + (s.aktiv ? '' : ' (nicht mehr in der Klasse)'),
+          selected: s.id === k.schueler_id ? true : null })));
+      const haken = el('input', { type: 'checkbox', checked: k.schueler_id && !hatFoto.has(k.schueler_id) ? true : null });
+      const hinweis = el('span', { class: 'leise klein' });
+      const aktualisieren = () => {
+        const sid = Number(wahl.value) || null;
+        hinweis.textContent = !sid ? '' : hatFoto.has(sid) ? 'hat schon ein Foto – Haken ersetzt es' : '';
+        karte.classList.toggle('aus', !haken.checked || !sid);
+      };
+      wahl.addEventListener('change', () => { const sid = Number(wahl.value) || null; haken.checked = !!sid && !hatFoto.has(sid); aktualisieren(); });
+      haken.addEventListener('change', aktualisieren);
+      const karte = el('div', { class: 'foto-karte import-karte' },
+        el('img', { class: 'foto-gross', src: k.bild, alt: 'Foto ' + k.nr }),
+        el('span', { class: 'leise klein', text: k.text ? 'im PDF: ' + k.text : 'kein Name gefunden' }),
+        k.schueler_id && !k.sicher ? el('span', { class: 'chip gelb klein', text: 'bitte prüfen' }) : null,
+        wahl, el('label', { class: 'haken klein' }, haken, 'übernehmen'), hinweis);
+      aktualisieren();
+      return { k, wahl, haken };
+    });
+    const r = await L.dialog({
+      titel: 'Fotoliste einlesen · ' + A.kandidaten.length + ' Fotos gefunden', knopf: 'Übernehmen', breit: true, fokus: false,
+      inhalt: el('div', { class: 'stapel', style: 'gap:10px' },
+        el('p', { class: 'leise klein', text: 'Der Kalender hat die Namen neben den Fotos gelesen und schlägt vor, wer darauf ist. Bitte prüfen; falsch erkannte änderst du in der Auswahl. Schüler, die schon ein Foto haben, behalten es, außer du setzt den Haken.' }),
+        el('div', { class: 'foto-raster' }, zeilen.map(z => z.wahl.closest('.import-karte')))),
+      speichern: () => {
+        const paare = zeilen.filter(z => z.haken.checked && z.wahl.value).map(z => ({ schueler_id: Number(z.wahl.value), bild: z.k.bild }));
+        if (!paare.length) throw new Error('Es ist kein Foto zum Übernehmen ausgewählt.');
+        const doppelt = paare.find((p, i) => paare.findIndex(q => q.schueler_id === p.schueler_id) !== i);
+        if (doppelt) throw new Error((A.schueler.find(s => s.id === doppelt.schueler_id) || {}).name + ' ist mehreren Fotos zugeordnet.');
+        return L.api('POST', '/api/schueler/fotoimport/uebernehmen', { klasse_id: kid, zuordnung: paare });
+      },
+    });
+    if (!r) return false;
+    L.meldung(r.uebernommen + (r.uebernommen === 1 ? ' Foto übernommen.' : ' Fotos übernommen.'));
+    if (nachher) await nachher();
+    return true;
+  }
+
+  return { avatar, gross, mitName, aufnehmen, feld, raster, importieren };
 })();
