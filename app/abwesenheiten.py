@@ -15,6 +15,7 @@ Zeitraum. Zugriff wie bei der gemeinsamen Schuelerliste (alle Lehrkraefte der Kl
 Uebernommen werden nur Name, WebUntis-Id, Zeiten, Grund, Status und die beiden Texte; "gemeldet von" und die
 Entschuldigungsnummer bleiben draussen.
 """
+import base64
 import csv
 import datetime
 import io
@@ -235,12 +236,19 @@ def loeschen(con, lid, kid):
 # --- Uebersicht ---
 
 def schultage(con, kid, von, bis):
-    """{iso: [beginn, ende]} der Tage, an denen die Klasse laut den Stundenplaenen aller Lehrkraefte Unterricht hat."""
+    """{iso: [beginn, ende]} der Schultage der Klasse. Im Zeitraum eines eingelesenen WebUntis-Berichts "Unterricht der
+    Klasse" gelten genau dessen Tage; sonst die Tage, an denen eine Lehrkraft die Klasse laut Stundenplan hat."""
     tage = {}
+    imp = schultage_quelle(con, kid)
+    if imp:
+        for z in con.execute("SELECT datum, beginn, ende FROM klasse_schultag WHERE klasse_id = ? AND datum BETWEEN ? AND ?",
+                             (kid, von.isoformat(), bis.isoformat())):
+            tage[z["datum"]] = [z["beginn"], z["ende"]]
+    importiert = (lambda d: imp["von"] <= d.isoformat() <= imp["bis"]) if imp else (lambda d: False)   # noqa: E731
     lehrkraefte = [z[0] for z in con.execute(
         "SELECT DISTINCT v.lehrkraft_id FROM stundenplan_version v JOIN stundenplan_eintrag e ON e.version_id = v.id "
         "WHERE e.klasse_id = ?", (kid,))]
-    if not lehrkraefte:
+    if not lehrkraefte or (imp and imp["von"] <= von.isoformat() and bis.isoformat() <= imp["bis"]):
         return tage
     frei = stundenplan.freie_tage(con, von, bis)
     regel = stundenplan.a_woche_regel(con)
@@ -249,12 +257,116 @@ def schultage(con, kid, von, bis):
         liste = stundenplan.versionen(con, lid)
         d = von
         while d <= bis:
-            for e in stundenplan._regulaere_stunden(con, lid, d, liste, regel, frei, zeitraum):
-                if e["klasse_id"] == kid:
-                    t = tage.setdefault(d.isoformat(), [e["beginn"], e["ende"]])
-                    t[0], t[1] = min(t[0], e["beginn"]), max(t[1], e["ende"])
+            if not importiert(d):
+                for e in stundenplan._regulaere_stunden(con, lid, d, liste, regel, frei, zeitraum):
+                    if e["klasse_id"] == kid:
+                        t = tage.setdefault(d.isoformat(), [e["beginn"], e["ende"]])
+                        t[0], t[1] = min(t[0], e["beginn"]), max(t[1], e["ende"])
             d += datetime.timedelta(days=1)
     return tage
+
+
+# --- Schultage aus dem WebUntis-Bericht "Unterricht der Klasse" (PDF oder CSV) ---
+
+MAX_UNTERRICHT = 10 * 1024 * 1024
+STUNDE = re.compile(r"(\d{1,2}\.\d{1,2}\.\d{4})[ \t;,]+(\d{1,2}:\d{2})[ \t;,]*-?[ \t;,]*(\d{1,2}:\d{2})")
+
+
+def _unterricht_text(datei):
+    """Text des Berichts: aus einem PDF (data-URL) mit pypdf, sonst der Text selbst (CSV-Export)."""
+    datei = datei or ""
+    m = re.match(r"data:([a-z/+.-]*);base64,", datei)
+    if not m:
+        return datei
+    try:
+        roh = base64.b64decode(datei[m.end():])
+    except ValueError:
+        raise AbwesenheitFehler("Die Datei lässt sich nicht lesen.") from None
+    if len(roh) > MAX_UNTERRICHT:
+        raise AbwesenheitFehler("Die Datei ist zu groß (höchstens %d MB)." % (MAX_UNTERRICHT // 1024 // 1024))
+    if not roh.startswith(b"%PDF"):
+        for kodierung in ("utf-8", "cp1252"):
+            try:
+                return roh.decode(kodierung).lstrip("\ufeff")
+            except UnicodeDecodeError:
+                continue
+    try:
+        import pypdf
+    except ImportError:
+        raise AbwesenheitFehler("Zum Lesen von PDFs fehlt auf dem Server das Paket python3-pypdf (Admin: Update ausführen).") from None
+    try:
+        leser = pypdf.PdfReader(io.BytesIO(roh))
+        if leser.is_encrypted:
+            leser.decrypt("")
+        return "\n".join((seite.extract_text() or "") for seite in leser.pages[:300])
+    except Exception:
+        raise AbwesenheitFehler("Das PDF lässt sich nicht lesen.") from None
+
+
+def unterricht_lesen(text):
+    """Bericht "Unterricht der Klasse" -> {klasse, von, bis, tage: {iso: [beginn, ende]}, stunden}. Jede Zeile
+    "Di. 18.08.2026 09:45 - 10:30" ist eine Stunde; von/bis aus dem Kopf (Zeitraum des Berichts), sonst erster/letzter Tag."""
+    tage, stunden = {}, 0
+    for d, b, e in STUNDE.findall(text or ""):
+        datum, beginn, ende = _datum(d), _zeit(b), _zeit(e)
+        if not datum or not beginn or not ende:
+            continue
+        stunden += 1
+        t = tage.setdefault(datum.isoformat(), [beginn, ende])
+        t[0], t[1] = min(t[0], beginn), max(t[1], ende)
+    if not tage:
+        raise AbwesenheitFehler("In der Datei stehen keine Unterrichtsstunden. Bitte in WebUntis den Bericht „Unterricht der Klasse“ "
+                                "(Liste aller Stunden mit Datum und Uhrzeit) als PDF oder CSV exportieren.")
+    k = re.search(r"Unterricht der Klasse[ \t:]*([^\n\r]+)", text)
+    z = re.search(r"(\d{1,2}\.\d{1,2}\.\d{4})\s*[-–]\s*(\d{1,2}\.\d{1,2}\.\d{4})", text)
+    von, bis = (_datum(z.group(1)), _datum(z.group(2))) if z else (None, None)
+    erster, letzter = min(tage), max(tage)
+    von = min(von.isoformat(), erster) if von else erster
+    bis = max(bis.isoformat(), letzter) if bis else letzter
+    return {"klasse": k.group(1).strip()[:40] if k else "", "von": von, "bis": bis, "tage": tage, "stunden": stunden}
+
+
+def schultage_quelle(con, kid):
+    z = con.execute("SELECT i.*, l.name AS wer FROM klasse_schultage_import i LEFT JOIN lehrkraft l ON l.id = i.lehrkraft_id "
+                    "WHERE i.klasse_id = ?", (kid,)).fetchone()
+    return dict(z) if z else None
+
+
+def schultage_pruefen(con, lid, kid, datei):
+    """Was steht im Bericht? {klasse, klasse_datei, passend, von, bis, tage, stunden, wochentage: {Mo: n, ...}}."""
+    kid = schuelerliste.klasse_pruefen(con, lid, kid)
+    u = unterricht_lesen(_unterricht_text(datei))
+    name = _klassenname(con, kid)
+    passend = not u["klasse"] or schuelerliste._klassenschluessel(u["klasse"]) == schuelerliste._klassenschluessel(name)
+    wochentage = {}
+    for iso in sorted(u["tage"], key=lambda i: datetime.date.fromisoformat(i).weekday()):
+        w = WOCHENTAGE[datetime.date.fromisoformat(iso).weekday()]
+        wochentage[w] = wochentage.get(w, 0) + 1
+    return {"klasse": name, "klasse_datei": u["klasse"], "passend": passend, "von": u["von"], "bis": u["bis"],
+            "tage": len(u["tage"]), "stunden": u["stunden"], "wochentage": wochentage, "vorher": schultage_quelle(con, kid)}
+
+
+def schultage_einlesen(con, lid, kid, datei, dateiname="", bestaetigt=False):
+    """Schultage der Klasse durch die des Berichts ersetzen. Heisst die Klasse in der Datei anders, nur mit bestaetigt."""
+    kid = schuelerliste.klasse_pruefen(con, lid, kid)
+    u = unterricht_lesen(_unterricht_text(datei))
+    name = _klassenname(con, kid)
+    if u["klasse"] and schuelerliste._klassenschluessel(u["klasse"]) != schuelerliste._klassenschluessel(name) and not bestaetigt:
+        raise AbwesenheitFehler("Der Bericht gehört zur Klasse %s, nicht zu %s. Bitte bestätigen." % (u["klasse"], name))
+    con.execute("DELETE FROM klasse_schultag WHERE klasse_id = ?", (kid,))
+    con.executemany("INSERT INTO klasse_schultag (klasse_id, datum, beginn, ende) VALUES (?, ?, ?, ?)",
+                    [(kid, iso, t[0], t[1]) for iso, t in sorted(u["tage"].items())])
+    con.execute("INSERT OR REPLACE INTO klasse_schultage_import (klasse_id, von, bis, klasse_datei, dateiname, tage, stunden, "
+                "lehrkraft_id, zeit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (kid, u["von"], u["bis"], u["klasse"], (dateiname or "")[:120], len(u["tage"]), u["stunden"], lid, db.jetzt()))
+    return {"tage": len(u["tage"]), "stunden": u["stunden"], "von": u["von"], "bis": u["bis"]}
+
+
+def schultage_loeschen(con, lid, kid):
+    """Eingelesene Schultage entfernen; danach gelten wieder die Stundenplaene der Lehrkraefte."""
+    kid = schuelerliste.klasse_pruefen(con, lid, kid)
+    con.execute("DELETE FROM klasse_schultag WHERE klasse_id = ?", (kid,))
+    return con.execute("DELETE FROM klasse_schultage_import WHERE klasse_id = ?", (kid,)).rowcount
 
 
 def _teil(e, iso, zeiten):
@@ -328,12 +440,18 @@ def uebersicht(con, lid, kid, von=None, bis=None, heute=None):
     eintraege = [dict(z) for z in con.execute(
         "SELECT * FROM abwesenheit WHERE klasse_id = ? AND von_datum <= ? AND bis_datum >= ? ORDER BY von_datum, von_zeit",
         (kid, b_iso, v_iso))]
-    # Tage je Eintrag: Schultage dazwischen, dazu erster und letzter Tag (sofern Mo-Fr und nicht frei)
+    # Tage je Eintrag: die Schultage darin. Liegt eine Abwesenheit ganz ausserhalb der bekannten Schultage (z. B. ein
+    # eintaegiger Termin an einem anderen Tag), bekommt ihr erster bzw. letzter Tag eine eigene Spalte ("extra").
+    schultag = set(tage)
+    extra = set()
     for e in eintraege:
-        for iso in (e["von_datum"], e["bis_datum"]):
+        if any(e["von_datum"] <= iso <= e["bis_datum"] for iso in schultag):
+            continue
+        for iso in {e["von_datum"], e["bis_datum"]}:
             d = datetime.date.fromisoformat(iso)
-            if v_iso <= iso <= b_iso and d.isoweekday() <= 5 and iso not in frei:
-                tage.setdefault(iso, None)
+            if v_iso <= iso <= b_iso and d.isoweekday() <= 5 and iso not in frei and iso not in tage:
+                tage[iso] = None
+                extra.add(iso)
     reihen, nach_name = [], {}
     for s in schuelerliste.liste(con, lid, kid):
         r = {"id": s["id"], "name": s["name"], "foto": s.get("foto"), "aktiv": bool(s["aktiv"]), "zellen": {}, "fremd": False}
@@ -377,8 +495,9 @@ def uebersicht(con, lid, kid, von=None, bis=None, heute=None):
     reihen.sort(key=lambda r: (r["fremd"], schuelerliste.normalisiert(r["name"])))
     return {"klasse": {"id": kid, "name": _klassenname(con, kid)}, "von": v_iso, "bis": b_iso, "heute": h_iso,
             "tage": [{"datum": iso, "beginn": (tage[iso] or [None, None])[0], "ende": (tage[iso] or [None, None])[1],
-                      "abgedeckt": any(a <= iso <= b for a, b in abgedeckt)} for iso in sorted(tage)],
-            "schueler": reihen, "importe": importe[:5], "abgedeckt": [list(a) for a in abgedeckt]}
+                      "abgedeckt": any(a <= iso <= b for a, b in abgedeckt), "extra": iso in extra} for iso in sorted(tage)],
+            "schueler": reihen, "importe": importe[:5], "abgedeckt": [list(a) for a in abgedeckt],
+            "schultage": schultage_quelle(con, kid)}
 
 
 # --- PDF-Bericht (A4 quer): dieselbe Tabelle, danach alle Kommentare (auf Papier gibt es kein Darueberfahren) ---
@@ -415,8 +534,8 @@ def bericht_pdf(con, lid, kid, von=None, bis=None, lehrkraft=""):
     bloecke = [A["tage"][i:i + je_seite] for i in range(0, len(A["tage"]), je_seite)]
     letzter = A["importe"][0] if A["importe"] else None
     fehltage = sum(s["summe"]["fehltage"] for s in A["schueler"])
-    unter = "%s bis %s · %d Schultage · %d Fehltage in der Klasse · %s" % (
-        _tag_text(A["von"]), _tag_text(A["bis"]), len(A["tage"]), fehltage,
+    unter = "%s bis %s · %d Schultage (%s) · %d Fehltage in der Klasse · %s" % (
+        _tag_text(A["von"]), _tag_text(A["bis"]), len(A["tage"]), "laut WebUntis" if A["schultage"] else "laut Stundenplänen", fehltage,
         ("WebUntis-Bericht vom %s" % _tag_text(letzter["zeit"][:10])) if letzter else "noch kein WebUntis-Bericht eingelesen")
     seiten = []
     mitte = lambda s, x, w, y, t, g, fett=False, farbe=exporte.TEXT: s.text(x + (w - pdf.textbreite(t, g, fett)) / 2, y, t, g, fett, farbe)  # noqa: E731

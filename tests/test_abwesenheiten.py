@@ -29,7 +29,7 @@ BERICHT = "\r\n".join([
 ]) + "\r\n"
 
 
-class Abwesenheiten(MitKollegin):
+class MitSchuelern(MitKollegin):
     def setUp(self):
         super().setUp()
         with db.transaktion(self.con):
@@ -40,6 +40,8 @@ class Abwesenheiten(MitKollegin):
         with db.transaktion(self.con):
             return abwesenheiten.einlesen(self.con, lid or self.lid, self.k24, text, von, bis, klasse_in_datei=klasse, dateiname=DATEI)
 
+
+class Abwesenheiten(MitSchuelern):
     def test_lesen(self):
         e = abwesenheiten.lesen(BERICHT)
         self.assertEqual(len(e), 7)
@@ -117,6 +119,65 @@ class Abwesenheiten(MitKollegin):
         with db.transaktion(self.con):
             self.assertEqual(abwesenheiten.loeschen(self.con, self.lid, self.k24), 6)
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM abwesenheit_import").fetchone()[0], 0)
+
+
+UNTERRICHT = """Unterricht der Klasse BSMT 24
+16.11.2026 - 11.12.2026
+FachKlasse Std. TermineU-Nr Lehrkraft
+10100 BBU_M
+BSMT 24 4 Di. 17.11.2026 09:45 - 10:30
+Di. 17.11.2026 10:30 - 11:15
+Do. 19.11.2026 08:00 - 08:45
+Do. 19.11.2026 13:30 - 15:00
+Di. 01.12.2026 09:45 - 10:30
+WebUntis Seite 1 von 1
+"""
+
+
+class Schultage(MitSchuelern):
+    def test_lesen(self):
+        u = abwesenheiten.unterricht_lesen(UNTERRICHT)
+        self.assertEqual((u["klasse"], u["von"], u["bis"], u["stunden"]), ("BSMT 24", "2026-11-16", "2026-12-11", 5))
+        self.assertEqual(u["tage"], {"2026-11-17": ["09:45", "11:15"], "2026-11-19": ["08:00", "15:00"], "2026-12-01": ["09:45", "10:30"]})
+        with self.assertRaises(abwesenheiten.AbwesenheitFehler):
+            abwesenheiten.unterricht_lesen("Unterricht der Klasse BSMT 24\nkeine Termine")
+
+    def test_ersetzen_die_stundenplaene(self):
+        p = abwesenheiten.schultage_pruefen(self.con, self.lid, self.k24, UNTERRICHT)
+        self.assertEqual((p["klasse_datei"], p["passend"], p["tage"], p["wochentage"]), ("BSMT 24", False, 3, {"Di": 2, "Do": 1}))
+        with self.assertRaises(abwesenheiten.AbwesenheitFehler):   # andere Klasse in der Datei: nur nach Bestaetigung
+            abwesenheiten.schultage_einlesen(self.con, self.lid, self.k24, UNTERRICHT)
+        with db.transaktion(self.con):
+            abwesenheiten.schultage_einlesen(self.con, self.lid, self.k24, UNTERRICHT, "Lesson.pdf", bestaetigt=True)
+        self.einlesen()
+        u = abwesenheiten.uebersicht(self.con, self.lid, self.k24, heute=HEUTE)
+        # im Zeitraum des Berichts nur dessen Tage; dazu Tage mit Abwesenheiten (Mo-Fr, nicht frei)
+        self.assertEqual([t["datum"][5:] for t in u["tage"]],
+                         ["11-16", "11-17", "11-18", "11-19", "11-20", "11-23", "11-25", "11-30", "12-01", "12-02"])
+        self.assertEqual(u["schultage"]["tage"], 3)
+        self.assertEqual([t["datum"][5:] for t in u["tage"] if not t["extra"]], ["11-17", "11-19", "12-01"])
+        # vor dem Zeitraum des Berichts gelten weiter die Stundenplaene (Mo, Mi, Fr)
+        vorher = abwesenheiten.uebersicht(self.con, self.lid, self.k24, "2026-11-09", "2026-11-13", heute=HEUTE)
+        self.assertEqual([t["datum"][5:] for t in vorher["tage"]], ["11-09", "11-11", "11-13"])
+        with db.transaktion(self.con):
+            abwesenheiten.schultage_loeschen(self.con, self.lid, self.k24)
+        self.assertIsNone(abwesenheiten.uebersicht(self.con, self.lid, self.k24, heute=HEUTE)["schultage"])
+
+    def test_pdf_datei(self):
+        try:
+            from reportlab.pdfgen import canvas
+        except ImportError:
+            self.skipTest("reportlab fehlt")
+        import base64
+        import io
+        puffer = io.BytesIO()
+        c = canvas.Canvas(puffer)
+        for i, z in enumerate(UNTERRICHT.splitlines()):
+            c.drawString(40, 800 - i * 14, z)
+        c.save()
+        datei = "data:application/pdf;base64," + base64.b64encode(puffer.getvalue()).decode()
+        p = abwesenheiten.schultage_pruefen(self.con, self.lid, self.k24, datei)
+        self.assertEqual((p["tage"], p["stunden"], p["von"]), (3, 5, "2026-11-16"))
 
 
 if __name__ == "__main__":

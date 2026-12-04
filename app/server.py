@@ -36,7 +36,7 @@ COOKIE = "lkmt"
 KOPF = "X-Lehrerkalender"
 MAX_BODY = 1024 * 1024
 MAX_BODY_GROSS = 16 * 1024 * 1024        # Fotos und Skizzen der Unterrichtsbesuche (Base64)
-GROSSE_ANFRAGEN = re.compile(r"/api/ub/eintraege/\d+/(foto|skizze)|/api/schueler/fotoimport/(analyse|uebernehmen)|/api/abwesenheiten/(pruefen|einlesen)")
+GROSSE_ANFRAGEN = re.compile(r"/api/ub/eintraege/\d+/(foto|skizze)|/api/schueler/fotoimport/(analyse|uebernehmen)|/api/abwesenheiten/(pruefen|einlesen|schultage/pruefen|schultage/einlesen)")
 UB_SEITEN = {"": "ub-uebersicht.html", "/einstellungen": "ub-einstellungen.html", "/besuch": "ub-besuch.html", "/erfassen": "ub-erfassen.html"}
 SEITEN = {"/anmelden": "anmelden.html", "/app": "app.html", "/einrichtung": "einrichtung.html", "/einladung": "einladung.html"}
 STATISCH = re.compile(r"/static/([a-z0-9_-]+\.(css|js|svg|png|ico))")
@@ -1073,6 +1073,28 @@ def api_abwesenheiten_einlesen(h, con, daten):
     h.antwort(200, r)
 
 
+
+def api_schultage_pruefen(h, con, daten):
+    k = h.konto(con)
+    h.antwort(200, abwesenheiten.schultage_pruefen(con, k["id"], _ganzzahl(daten.get("klasse_id")), daten.get("datei")))
+
+
+def api_schultage_einlesen(h, con, daten):
+    k = h.konto(con)
+    with db.transaktion(con):
+        r = abwesenheiten.schultage_einlesen(con, k["id"], _ganzzahl(daten.get("klasse_id")), daten.get("datei"),
+                                             daten.get("dateiname") or "", bool(daten.get("bestaetigt")))
+        db.protokoll(con, k["kuerzel"], "schultage_eingelesen", klasse_id=daten.get("klasse_id"), tage=r["tage"])
+    h.antwort(200, r)
+
+
+def api_schultage_loeschen(h, con, daten):
+    k = h.konto(con)
+    with db.transaktion(con):
+        n = abwesenheiten.schultage_loeschen(con, k["id"], _ganzzahl(daten.get("klasse_id")))
+        db.protokoll(con, k["kuerzel"], "schultage_entfernt", klasse_id=daten.get("klasse_id"))
+    h.antwort(200, {"entfernt": n})
+
 def api_abwesenheiten_loeschen(h, con, daten):
     k = h.konto(con)
     with db.transaktion(con):
@@ -1721,6 +1743,9 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("POST", r"/api/abwesenheiten/pruefen", api_abwesenheiten_pruefen),
     ("POST", r"/api/abwesenheiten/einlesen", api_abwesenheiten_einlesen),
     ("POST", r"/api/abwesenheiten/loeschen", api_abwesenheiten_loeschen),
+    ("POST", r"/api/abwesenheiten/schultage/pruefen", api_schultage_pruefen),
+    ("POST", r"/api/abwesenheiten/schultage/einlesen", api_schultage_einlesen),
+    ("POST", r"/api/abwesenheiten/schultage/loeschen", api_schultage_loeschen),
     ("POST", r"/api/schueler/verschieden", api_schueler_verschieden),
     ("GET", r"/api/schueler/" + ID + "/foto", api_schueler_foto),
     ("POST", r"/api/schueler/" + ID + "/foto", api_schueler_foto_setzen),

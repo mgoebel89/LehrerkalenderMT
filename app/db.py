@@ -712,6 +712,26 @@ MIGRATIONEN = [
     CREATE INDEX abwesenheit_klasse ON abwesenheit (klasse_id, von_datum);
     CREATE INDEX abwesenheit_import_klasse ON abwesenheit_import (klasse_id, von)
     """,
+    # 30: Schultage einer Klasse aus dem WebUntis-Bericht "Unterricht der Klasse" (0.32.0): je Tag erster Beginn und
+    #     letztes Ende. Im eingelesenen Zeitraum gehen sie den Stundenplaenen der Lehrkraefte vor (Abwesenheiten).
+    """
+    CREATE TABLE klasse_schultag (
+        klasse_id INTEGER NOT NULL REFERENCES klasse(id) ON DELETE CASCADE,
+        datum TEXT NOT NULL,
+        beginn TEXT NOT NULL,
+        ende TEXT NOT NULL,
+        PRIMARY KEY (klasse_id, datum));
+    CREATE TABLE klasse_schultage_import (
+        klasse_id INTEGER PRIMARY KEY REFERENCES klasse(id) ON DELETE CASCADE,
+        von TEXT NOT NULL,
+        bis TEXT NOT NULL,
+        klasse_datei TEXT NOT NULL DEFAULT '',
+        dateiname TEXT NOT NULL DEFAULT '',
+        tage INTEGER NOT NULL DEFAULT 0,
+        stunden INTEGER NOT NULL DEFAULT 0,
+        lehrkraft_id INTEGER REFERENCES lehrkraft(id) ON DELETE SET NULL,
+        zeit TEXT NOT NULL)
+    """,
 ]
 
 
