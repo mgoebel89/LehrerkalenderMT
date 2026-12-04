@@ -205,7 +205,23 @@ def _csv_datum(text):
 
 
 def _klassenschluessel(name):
-    return re.sub(r"\s+", "", (name or "").lower())
+    """Klassenname zum Vergleichen: klein, ohne Leerzeichen und Sonderzeichen ("BSMT 26 a" -> "bsmt26a")."""
+    return re.sub(r"[^0-9a-zäöüß]", "", (name or "").lower())
+
+
+def _passende_klasse(klassenname, in_der_datei):
+    """Welche Klasse der Datei ist gemeint? Genau gleich; sonst eine, die auf den Namen im Kalender endet (Vorsilben wie
+    "BS" laesst man oft weg: "BSMT 26 a" passt zu "MT26a"). Mehrere passende -> SchuelerFehler. Keine -> None."""
+    ziel = _klassenschluessel(klassenname)
+    schluessel = {k: _klassenschluessel(k) for k in in_der_datei if k}
+    genau = [k for k, v in schluessel.items() if v == ziel]
+    if genau:
+        return {schluessel[k] for k in genau}
+    endet = [k for k, v in schluessel.items() if min(len(v), len(ziel)) >= 3 and (v.endswith(ziel) or ziel.endswith(v))]
+    if len({schluessel[k] for k in endet}) > 1:
+        raise SchuelerFehler("Zur Klasse %s passen in der Datei mehrere Klassen (%s). Bitte nur die Schüler dieser Klasse exportieren."
+                             % (klassenname, ", ".join(sorted(endet)[:5])))
+    return {schluessel[k] for k in endet} or None
 
 
 def csv_einlesen(con, lid, kid, text, heute=None):
@@ -238,13 +254,17 @@ def csv_einlesen(con, lid, kid, text, heute=None):
     nach_name = {_namensschluessel(s): s for s in vorhanden}
     ergebnis = {"neu": [], "vorhanden": [], "leer": 0, "andere_klasse": 0, "ausgetreten": [], "austritt_geplant": [], "uebersprungen": 0}
     fremde = set()
-    for z in leser:
+    zeilen = list(leser)
+    gemeint = None
+    if "klasse" in spalte:
+        gemeint = _passende_klasse(klassenname, {z[spalte["klasse"]].strip() for z in zeilen if spalte["klasse"] < len(z)})
+    for z in zeilen:
         wert = lambda f: z[spalte[f]].strip() if f in spalte and spalte[f] < len(z) else ""   # noqa: E731
         nachname, vorname, email = wert("nachname"), wert("vorname"), wert("email")
         if not nachname:
             ergebnis["leer"] += 1
             continue
-        if "klasse" in spalte and wert("klasse") and _klassenschluessel(wert("klasse")) != _klassenschluessel(klassenname):
+        if "klasse" in spalte and wert("klasse") and _klassenschluessel(wert("klasse")) not in (gemeint or ()):
             ergebnis["andere_klasse"] += 1
             fremde.add(wert("klasse"))
             continue

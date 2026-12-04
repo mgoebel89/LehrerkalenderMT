@@ -224,6 +224,21 @@ class WebUntisExport(MitKollegin):
             schuelerliste.speichern(self.con, self.rid, {"nachname": "Weiß", "vorname": "Clara", "aktiv": True}, ids["Weiß"])
         self.assertEqual(tuple(self.con.execute("SELECT aktiv, entlassen_zum FROM schueler WHERE id = ?", (ids["Weiß"],)).fetchone()), (1, None))
 
+    def test_klasse_ohne_vorsilbe(self):
+        """Im Kalender "MT26a", in WebUntis "BSMT 26 a": dieselbe Klasse; mehrere passende -> nichts uebernehmen."""
+        with db.transaktion(self.con):
+            k = grunddaten.klasse_speichern(self.con, {"name": "MT26a", "bildungsgang_id": self.bs})
+            stundenplan.feld_setzen(self.con, self.rid, self.vr, {"wochentag": 4, "beginn": "07:45", "ende": "09:15", "eintraege": [{"klasse_id": k}]})
+            r = schuelerliste.csv_einlesen(self.con, self.rid, k, "\n".join([self.KOPF, self.zeile("A", "Arndt", "Anna", "BSMT 26 a"),
+                                                                              self.zeile("B", "Berg", "Ben", "BSMT 25 a")]))
+        self.assertEqual((r["neu"], r["andere_klasse"]), (["Arndt, Anna"], 1))
+        with self.assertRaises(schuelerliste.SchuelerFehler) as f:
+            schuelerliste.csv_einlesen(self.con, self.rid, k, "\n".join([self.KOPF, self.zeile("A", "Arndt", "Anna", "BSMT 26 a"),
+                                                                          self.zeile("C", "Cem", "Can", "FSMT 26a")]))
+        self.assertIn("mehrere Klassen", str(f.exception))
+        with self.assertRaises(schuelerliste.SchuelerFehler):           # "6a" ist zu kurz, um zu "MT26a" zu passen
+            schuelerliste.csv_einlesen(self.con, self.rid, k, "\n".join([self.KOPF, self.zeile("D", "Dorn", "Dana", "6a")]))
+
     def test_moodle_weiter_wie_bisher(self):
         with db.transaktion(self.con):
             r = schuelerliste.csv_einlesen(self.con, self.rid, self.k24, "Vorname;Nachname;E-Mail-Adresse\nClara;Weiß;c@x.de\n")
