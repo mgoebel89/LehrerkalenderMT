@@ -738,6 +738,7 @@ dialog.breit:has(.aw-bild-gross) { width: min(1500px, calc(100vw - 24px)); }
 .fr-richtig { display: grid; place-items: center; }
 .fr-anteil { text-align: right; font-variant-numeric: tabular-nums; }
 .fr-tab { border-collapse: collapse; width: 100%; font-size: .9em; }
+.fr-scroll { overflow-x: auto; max-width: 100%; }
 .fr-tab th, .fr-tab td { border-bottom: 1px solid var(--linie); padding: 4px 8px; text-align: left; }
 .fr-tab th { color: var(--leise); font-weight: 600; font-size: .9em; }
 .fr-tab td.warn { color: var(--rot); font-weight: 600; }
@@ -774,6 +775,10 @@ dialog.breit:has(.aw-bild-gross) { width: min(1500px, calc(100vw - 24px)); }
 .fm-name-ein { width: 7.5em; flex: none; font-family: ui-monospace, Consolas, monospace; }
 .fm-ein { flex: 1; min-width: 0; font-family: ui-monospace, Consolas, monospace; font-size: 1.02em; }
 .fm-einheit-ein { width: 5.5em; flex: none; }
+.fm-ersatz-ein { flex-wrap: wrap; }
+.fm-ersatz-ein select { max-width: 12em; }
+.fm-ersatz-ein .fm-ein { min-width: 9em; }
+.fm-ersatz-ein .fr-zahl { width: 4em; }
 .fr-mini-platz { width: 30px; flex: none; }
 .fm-ausgabe { padding-left: calc(2.2em + 6px); min-height: 1.4em; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 1.05em; }
 .fm-heft { font-family: "Cambria Math", "STIX Two Math", "Times New Roman", serif; font-size: 1.12em; display: inline-flex; align-items: center; flex-wrap: wrap; }

@@ -210,6 +210,88 @@ class Ausgaben(Basis):
             pruefungstest.papier_pdf(self.con, self.k, self.pid, "test")
 
 
+class Ersatz(Basis):
+    """Ersatzwerte fuer Folgeaufgaben (0.37.0): wer IC aus a) nicht hat, rechnet in b) mit einem gerundeten Ersatzwert."""
+
+    def folge(self, ersatz, formel_b="IC/150"):
+        with db.transaktion(self.con):
+            return fragen.aufgabe_speichern(self.con, self.k, {
+                "kategorie_id": self.kat, "name": "Folge", "text": "<p>Lampe mit {p} W an {ub} V.</p>",
+                "rechnung": {"variablen": [{"name": "ub", "von": 12, "bis": 24, "stellen": 0}, {"name": "p", "von": 10, "bis": 40, "stellen": 1}],
+                             "saetze": [{"ub": 24, "p": 24.0}, {"ub": 12, "p": 18.5}], "winkel": "grad"},
+                "teile": [
+                    {"typ": "berechnet", "text": "<p>Kollektorstrom?</p>", "punkte": 2, "daten": {
+                        "zeilen": [{"name": "IC", "formel": "p/ub", "einheit": "A"}], "toleranz": 1, "toleranzart": "relativ", "stellen": 4}},
+                    {"typ": "berechnet", "text": "<p>Basisstrom?</p>", "punkte": 2, "daten": {
+                        "zeilen": [{"name": "IB", "formel": formel_b, "einheit": "A"}], "toleranz": 1, "toleranzart": "relativ", "stellen": 4,
+                        "einheiten": [{"name": "A", "faktor": 1}, {"name": "mA", "faktor": 1000}], "ersatz": ersatz}}]})
+
+    def test_speichern_und_fehler(self):
+        aid = self.folge([{"name": "IC", "formel": "IC·1,2", "stellen": 3, "einheit": "mA"}])
+        a = fragen.aufgabe_holen(self.con, self.k, aid)
+        self.assertEqual(a["teile"][1]["daten"]["ersatz"], [{"name": "IC", "formel": "IC·1,2", "stellen": 3, "einheit": "mA", "faktor": 1000}])
+        self.assertNotIn("ersatz", a["teile"][0]["daten"])
+        for ersatz, formel_b, meldung in (
+                ([{"name": "IB"}], "IC/150", "keine?s? Ergebnis einer früheren"),
+                ([{"name": "IC", "einheit": "V"}], "IC/150", "passt nicht"),
+                ([{"name": "IC"}], "p/ub/150", "benutzt „IC“ nicht"),
+                ([{"name": "IC", "formel": "IC/(ub−ub)"}], "IC/150", "Wertesatz 1 mit Ersatzwert"),
+                ([{"name": "IC", "formel": "x"}], "IC/150", "weder Variable")):
+            with self.subTest(meldung=meldung), self.assertRaisesRegex(fragen.FragenFehler, meldung):
+                self.folge(ersatz, formel_b)
+
+    def test_vorschau_warnt_bei_gleichem_wert(self):
+        from app import formel
+        r = {"variablen": [{"name": "ub"}, {"name": "p"}], "saetze": [{"ub": 24, "p": 24.0}, {"ub": 12, "p": 18.5}], "winkel": "grad"}
+        teile = [{"zeilen": [{"name": "IC", "formel": "p/ub", "einheit": "A"}], "toleranz": 1, "toleranzart": "relativ"},
+                 {"zeilen": [{"name": "IB", "formel": "IC/150", "einheit": "A"}], "ersatz": [{"name": "IC", "stellen": 4, "einheit": "mA"}]}]
+        v = formel.vorschau(r, teile)["teile"][1]
+        self.assertEqual(v["ersatz"][0]["gleich"], [1, 2])         # IC gerundet auf 4 Stellen = richtiges Ergebnis
+        self.assertEqual(v["ersatz"][0]["text"], "1000")
+        teile[1]["ersatz"][0].update(formel="IC·1,2", stellen=3)
+        v = formel.vorschau(r, teile, 1)["teile"][1]
+        self.assertEqual((v["ersatz"][0]["gleich"], v["ersatz"][0]["text"], v["mit_ersatz"]), ([], "1850", "0,01233"))
+        teile[1]["ersatz"][0]["name"] = "IB"
+        self.assertIn("früheren", formel.vorschau(r, teile)["teile"][1]["ersatz_fehler"])
+
+    def test_moodle_und_wieder_einlesen(self):
+        from app import fragen_moodle
+        aid = self.folge([{"name": "IC", "formel": "IC·1,2", "stellen": 3, "einheit": "mA"}])
+        xml = fragen_moodle.exportieren(self.con, [aid])
+        b = [q for q in ET.fromstring(xml).findall("question[@type='calculated']")][1]
+        formeln = [x.findtext("text") for x in b.findall("answer")]
+        self.assertEqual(len(formeln), 2)
+        self.assertRegex(formeln[0], r"^\(\{p_lk\w+\}/\{ub_lk\w+\}\)/150$")
+        self.assertRegex(formeln[1], r"^\(\{ers1_lk[0-9a-f]{5}\}/1000\)/150$")
+        self.assertEqual([x.get("fraction") for x in b.findall("answer")], ["100", "100"])
+        ds = [d for d in b.findall("dataset_definitions/dataset_definition") if d.findtext("name/text").startswith("ers1_")][0]
+        self.assertEqual((ds.findtext("status/text"), [i.findtext("value") for i in ds.findall("dataset_items/dataset_item")]), ("private", ["1200", "1850"]))
+        self.assertIn("Falls Sie IC nicht berechnen konnten, rechnen Sie mit IC = {%s} mA weiter." % ds.findtext("name/text"), b.findtext("questiontext/text"))
+        a = ET.fromstring(xml).findall("question[@type='calculated']")[0]
+        self.assertEqual(len(a.findall("answer")), 1)
+        self.assertNotIn("Falls Sie", a.findtext("questiontext/text"))
+        # wieder einlesen: Ersatzwert faellt mit Hinweis weg, die Rechnung bleibt
+        with db.transaktion(self.con):
+            self.con.execute("DELETE FROM aufgabe")
+            r = fragen_moodle.einlesen(self.con, self.k, xml, self.bs)
+        self.assertTrue(any("Ersatzwerte" in str(h) for h in r["hinweise"]), r["hinweise"])
+        neu = fragen.aufgabe_holen(self.con, self.k, self.con.execute("SELECT id FROM aufgabe").fetchone()[0])
+        self.assertNotIn("Falls Sie", "".join(t["text"] for t in neu["teile"]))
+        self.assertEqual([t["daten"]["zeilen"][0]["formel"] for t in neu["teile"]], ["p/ub", "p/ub/150"])
+
+    def test_papiertest_und_loesung(self):
+        aid = self.folge([{"name": "IC", "formel": "IC·1,2", "stellen": 3, "einheit": "mA"}])
+        self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": aid}], druck={"varianten": 2})
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "test")
+        alles = "\n".join(Ausgaben.text(self, pdf))
+        self.assertIn("rechnen Sie mit IC = 1200 mA weiter", alles)
+        self.assertIn("rechnen Sie mit IC = 1850 mA weiter", alles)
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "loesung", "A")
+        l = " ".join(" ".join(Ausgaben.text(self, pdf)).split())
+        self.assertIn("Mit Ersatzwert IC = 1200 mA: IB = 0,008 A", l)
+        self.assertIn("mit Ersatzwert 0,008 A ebenfalls richtig", l)
+
+
 class Latex(unittest.TestCase):
     def test_latex(self):
         self.assertEqual(pruefungstest_pdf.latex(r"R_1 = \frac{U}{I}"), "R<sub>1</sub> = U/I")

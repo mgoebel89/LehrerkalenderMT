@@ -613,9 +613,11 @@ def pruefe_rechnung(r, vorgabe_winkel="grad"):
     return {"variablen": aus, "saetze": neu, "winkel": winkel}
 
 
-def pruefe_berechnet(d, rechnung, bekannte):
-    """Berechnete Teilaufgabe (mehrzeilige Rechnung) pruefen. bekannte: [(name, baum)] frueherer Teile, wird ergaenzt.
+def pruefe_berechnet(d, rechnung, bekannte, einheiten=None):
+    """Berechnete Teilaufgabe (mehrzeilige Rechnung) pruefen. bekannte: [(name, baum)] frueherer Teile, wird ergaenzt;
+    einheiten: {zeile: einheit} frueherer Teile, wird ergaenzt (fuer Ersatzwerte).
     Rechnet alle Wertesaetze durch: Division durch 0 usw. faellt so vor dem Export auf."""
+    einheiten = {} if einheiten is None else einheiten
     zeilen = d.get("zeilen")
     if not isinstance(zeilen, list) or not zeilen:
         raise FragenFehler("Bitte die Rechnung eingeben.")
@@ -636,6 +638,20 @@ def pruefe_berechnet(d, rechnung, bekannte):
         env, fehler = formel.kette(alle, satz, rechnung["winkel"])
         if letzte[0] in fehler:
             raise FragenFehler("Wertesatz %d: %s" % (nr, fehler[letzte[0]]))
+    frueher = [n for n, _ in bekannte]
+    for z in zeilen:
+        einheiten[str(z.get("name")).strip()] = str(z.get("einheit") or "").strip()[:20]
+    try:
+        ersatz = formel.ersatz_lesen(d.get("ersatz"), frueher, vnamen, einheiten, baeume)
+    except formel.FormelFehler as f:
+        raise FragenFehler(str(f))
+    for nr, satz in enumerate(rechnung["saetze"], 1):
+        if not ersatz:
+            break
+        env, fehler, _ = formel.ersatz_kette(alle, satz, ersatz, rechnung["winkel"])
+        kaputt = [k for k in fehler if k.startswith("Ersatz ")] or ([letzte[0]] if letzte[0] in fehler else [])
+        if kaputt:
+            raise FragenFehler("Wertesatz %d mit Ersatzwert: %s" % (nr, fehler[kaputt[0]]))
     bekannte.extend(baeume)
     stellenart = d.get("stellenart") if d.get("stellenart") in ("signifikant", "nachkomma") else "signifikant"
     aus = {"zeilen": [{"name": str(z.get("name")).strip(), "formel": str(z.get("formel") or "").strip()[:500],
@@ -645,6 +661,8 @@ def pruefe_berechnet(d, rechnung, bekannte):
            "stellen": int(_zahl(d.get("stellen", 4), "die Stellen", 0 if stellenart == "nachkomma" else 1, 10)),
            "stellenart": stellenart}
     aus.update(_einheit_optionen(d, _einheiten(d.get("einheiten") or [])))
+    if ersatz:
+        aus["ersatz"] = ersatz
     return aus
 
 
@@ -675,7 +693,7 @@ def aufgabe_speichern(con, konto, daten, aid=None):
         raise FragenFehler("Bitte einen Text oder eine Teilaufgabe eingeben.")
     alte_teile = {} if aid is None else {z["id"]: z for z in con.execute("SELECT * FROM aufgabe_teil WHERE aufgabe_id = ?", (aid,))}
     rechnung = pruefe_rechnung(daten.get("rechnung"), vorgaben(con, lid)["winkel"])
-    bekannte, mit_rechnung = [], False
+    bekannte, einheiten, mit_rechnung = [], {}, False
     teile = []
     for nr, t in enumerate(teile_ein, 1):
         tid = _id(t.get("id"))
@@ -693,7 +711,7 @@ def aufgabe_speichern(con, konto, daten, aid=None):
             d = _pruefe_freitext(d, bild_ok)
         elif typ == "berechnet" and "zeilen" in d:
             try:
-                d = pruefe_berechnet(d, rechnung, bekannte)
+                d = pruefe_berechnet(d, rechnung, bekannte, einheiten)
             except FragenFehler as f:
                 raise FragenFehler(("Teilaufgabe %s: " % chr(64 + nr) if len(teile_ein) > 1 else "") + str(f))
             mit_rechnung = True

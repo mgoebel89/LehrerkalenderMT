@@ -34,6 +34,7 @@ const Fragen = (() => {
     ziel.replaceChildren(t.content);
     return ziel;
   }
+  const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const ansicht = (text, klasse) => html(el('div', { class: 'fr-ansicht ' + (klasse || '') }), text);
 
   // --- Bilder: im Browser verkleinern (hoechstens 1600 Pixel, PNG oder bei grossen Bildern JPEG) ---
@@ -592,7 +593,7 @@ const Fragen = (() => {
             disabled: v === '' ? true : null,
             onclick: () => ausVorsaetzen(g, aktiv.includes(v) ? aktiv.filter(x => x !== v) : aktiv.concat([v])) }, v || 'ohne (' + g + ')')),
           vorgabe ? el('span', { class: 'leise klein', text: 'Standard für ' + g + ': ' + vorgabe.map(v => v + g).join(' · ') }) : null) : null,
-        einheiten.length ? el('table', { class: 'fr-tab' }, el('thead', {}, el('tr', {}, el('th', { text: 'Einheit' }), el('th', { text: 'Faktor für Moodle' }),
+        einheiten.length ? el('div', { class: 'fr-scroll' }, el('table', { class: 'fr-tab' }, el('thead', {}, el('tr', {}, el('th', { text: 'Einheit' }), el('th', { text: 'Faktor für Moodle' }),
           el('th', { text: 'richtig wäre' }), el('th'))),
         el('tbody', {}, einheiten.map((e, i) => el('tr', {},
           el('td', {}, el('input', { type: 'text', value: e.name, class: 'fr-einheit', 'aria-label': 'Einheit', onchange: ev => { e.name = ev.target.value.trim(); zeichnen(); } })),
@@ -600,7 +601,7 @@ const Fragen = (() => {
             'aria-label': 'Faktor', onchange: ev => { try { e.faktor = zahl(ev.target.value, 'den Faktor'); } catch (f) { L.meldung(f.message, true); } zeichnen(); } })),
           el('td', { class: 'leise', text: w === null || w === undefined ? '' : zahlText(w * e.faktor) + ' ' + e.name }),
           el('td', {}, i ? el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Einheit entfernen', onclick: () => { einheiten.splice(i, 1); zeichnen(); } },
-            L.symbol('muell')) : null))))) : null,
+            L.symbol('muell')) : null)))))) : null,
         einheiten.length ? el('div', { class: 'zeile' }, el('button', { type: 'button', onclick: () => { einheiten.push({ name: '', faktor: 1 }); zeichnen(); } },
           L.symbol('plus'), 'eigene Einheit'),
         el('label', { class: 'zeile' }, 'Abzug bei falscher Einheit', abzug, '%')) : null,
@@ -844,6 +845,81 @@ const Fragen = (() => {
     tasten.element.hidden = !tastenAn;
     const freierName = () => { let k = 1; const n = R.zeilenNamen(); while (n.includes('Z' + k)) k++; return 'Z' + k; };
 
+    // Ersatzwerte: wer ein frueheres Ergebnis (z. B. I_B aus a) nicht hat, rechnet mit einem Ersatzwert weiter
+    const ersatz = (d.ersatz || []).map(e => ({ name: e.name, formel: e.formel === e.name ? '' : e.formel, stellen: e.stellen ?? 2, einheit: e.einheit || '' }));
+    const ersatzOrt = el('div', { class: 'stapel fm-ersatz', style: 'gap:6px' });
+    const ersatzMeldung = el('div', { class: 'stapel', style: 'gap:4px' });
+    let ersatzAusgaben = [], ersatzSchluessel = null, selbst = null;
+    const frueher = () => {
+      const alle = R.teile(), i = alle.indexOf(selbst);
+      return i <= 0 ? [] : alle.slice(0, i).filter(Boolean).flatMap(t => t.rechenDaten().zeilen).filter(z => z.name);
+    };
+    const ersatzZeichnen = () => {
+      const vorher = frueher();
+      ersatzSchluessel = vorher.map(z => z.name + '|' + z.einheit).join(',');
+      ersatzAusgaben = [];
+      if (!vorher.length && !ersatz.length) return L.setzen(ersatzOrt, null);
+      L.setzen(ersatzOrt,
+        el('div', { class: 'zeile' }, el('span', { class: 'fr-label', text: 'Ersatzwerte' }),
+          el('span', { class: 'leise klein', text: 'Für alle, die ein früheres Ergebnis nicht haben: Der Wert steht als Hinweis im Text, und Moodle wertet die Rechnung mit dem Ersatzwert ebenfalls als richtig.' })),
+        ersatz.map((e, i) => {
+          const wahl = el('select', { 'aria-label': 'Früheres Ergebnis' }, el('option', { value: '', text: 'Ergebnis wählen …' }),
+            vorher.map(z => el('option', { value: z.name, text: z.name + (z.einheit ? ' (' + z.einheit + ')' : ''), selected: z.name === e.name ? true : null })));
+          wahl.addEventListener('change', () => {
+            e.name = wahl.value;
+            const z = vorher.find(x => x.name === e.name);
+            e.einheit = z ? z.einheit || '' : '';
+            ersatzZeichnen(); R.aendern();
+          });
+          const formel = el('input', { type: 'text', value: e.formel || '', class: 'fm-ein', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Formel für den Ersatzwert',
+            placeholder: e.name ? e.name + '  (oder z. B. ' + e.name + '·1,2)' : 'Formel', oninput: ev => { e.formel = ev.target.value; R.aendern(); } });
+          const stellen = el('input', { type: 'number', min: 1, max: 6, value: e.stellen, class: 'fr-zahl', 'aria-label': 'Signifikante Stellen',
+            oninput: ev => { e.stellen = Number(ev.target.value) || 2; R.aendern(); } });
+          const einheit = el('input', { type: 'text', value: e.einheit, class: 'fm-einheit-ein', placeholder: 'Einheit', 'aria-label': 'Einheit des Ersatzwerts',
+            oninput: ev => { e.einheit = ev.target.value.trim(); R.aendern(); } });
+          const aus = el('div', { class: 'fm-ausgabe' });
+          ersatzAusgaben.push(aus);
+          return el('div', { class: 'fm-zeile' },
+            el('div', { class: 'fm-eingabe fm-ersatz-ein' }, wahl, el('span', { class: 'fm-gleich', text: '=' }), formel,
+              el('span', { class: 'leise klein', text: 'auf' }), stellen, el('span', { class: 'leise klein', text: 'Stellen in' }), einheit,
+              el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Ersatzwert entfernen', onclick: () => { ersatz.splice(i, 1); ersatzZeichnen(); R.aendern(); } }, L.symbol('muell'))),
+            aus);
+        }),
+        ersatz.length < 3 && vorher.length ? el('div', { class: 'zeile' }, el('button', { type: 'button', onclick: () => {
+          ersatz.push({ name: '', formel: '', stellen: 2, einheit: '' }); ersatzZeichnen();
+        } }, L.symbol('plus'), 'Ersatzwert')) : null,
+        ersatzMeldung);
+      ersatzFuellen();
+    };
+    const nameHtml = n => { const [a, b] = n.split(/_(.*)/s); return esc(a) + (b ? '<sub>' + esc(b.replace(/_/g, ' ')) + '</sub>' : ''); };
+    const ersatzFuellen = () => {
+      const info = (letzte && letzte.ersatz) || [];
+      const gueltig = ersatz.filter(e => e.name);
+      ersatz.forEach((e, i) => {
+        const o = ersatzAusgaben[i];
+        if (!o) return;
+        const x = e.name ? info[gueltig.indexOf(e)] : null;
+        if (!e.name) return L.setzen(o, el('span', { class: 'leise klein', text: 'Welches frühere Ergebnis soll ersetzt werden?' }));
+        if (!x) return L.setzen(o, null);
+        L.setzen(o, x.fehler ? el('span', { class: 'fm-fehler', text: x.fehler })
+          : el('span', { class: 'fm-wert' }, e.name + ' = ', el('b', { text: x.text }), x.einheit ? ' ' + x.einheit : '', el('span', { class: 'leise' }, ' (Satz ' + (R.satz + 1) + ')')),
+          x.gleich && x.gleich.length ? el('div', { class: 'fm-fehler' }, '⚠ Gleich dem richtigen Ergebnis in Wertesatz ' + x.gleich.slice(0, 8).join(', ') + (x.gleich.length > 8 ? ' …' : '') +
+            '. Der Ersatzwert verrät so die Lösung der früheren Teilaufgabe. Formel ändern, z. B. „' + e.name + '·1,2“, oder weniger Stellen.') : null);
+      });
+      if (!letzte || !gueltig.length) return L.setzen(ersatzMeldung, null);
+      const g = einh.grund();
+      const z = zeilen[zeilen.length - 1];
+      const ok = info.length === gueltig.length && info.every(x => !x.fehler && x.text);
+      L.setzen(ersatzMeldung,
+        letzte.ersatz_fehler ? el('div', { class: 'banner warnung', text: letzte.ersatz_fehler }) : null,
+        !letzte.ersatz_fehler && ok ? el('div', { class: 'fm-textprobe' }, el('span', { class: 'leise klein', text: 'Hinweis im Test: ' }),
+          html(el('i'), 'Falls Sie ' + gueltig.map(e => nameHtml(e.name)).join(' oder ') + ' nicht berechnen konnten, rechnen Sie mit ' +
+            gueltig.map((e, i) => nameHtml(e.name) + ' = ' + esc(info[i].text) + (info[i].einheit ? ' ' + esc(info[i].einheit) : '')).join(' und ') + ' weiter.')) : null,
+        letzte.mit_ersatz ? el('div', { class: 'leise klein' }, 'Mit Ersatzwert ergibt sich ', el('b', { text: letzte.mit_ersatz + (g || z.einheit ? ' ' + (g || z.einheit) : '') }),
+          ' (Satz ' + (R.satz + 1) + '). Moodle wertet das ebenfalls als richtig.') : null,
+        letzte.mit_ersatz_fehler ? el('div', { class: 'fm-fehler', text: 'Mit Ersatzwert: ' + letzte.mit_ersatz_fehler }) : null);
+    };
+
     const ausgabeFuellen = i => {
       const o = ausgaben[i], z = zeilen[i], e = letzte && letzte.zeilen[i];
       if (!o) return;
@@ -912,7 +988,7 @@ const Fragen = (() => {
     };
 
     zeichnen();
-    return {
+    selbst = {
       element: el('div', { class: 'stapel', style: 'gap:10px' },
         el('div', { class: 'zeile' }, el('span', { class: 'fr-label', text: 'Rechnung' }),
           el('span', { class: 'leise klein', text: 'Eine Zeile je Zwischenergebnis, spätere Zeilen benutzen frühere Namen. ↵ = nächste Zeile.' }),
@@ -925,18 +1001,28 @@ const Fragen = (() => {
         el('div', { class: 'fr-drei' },
           L.feld('Ergebnis runden auf', el('span', { class: 'zeile' }, stellen, stellenArt), 'Bewertung und Anzeige in Moodle, Lösung im Papiertest.'),
           tol.feld, L.feld('Einheit', einh.anzeige)),
-        einh.element, tol.hinweis, probeOrt),
-      rechenDaten: () => ({ zeilen: zeilen.map(z => ({ name: z.name, formel: z.formel })), stellen: Number(stellen.value) || 0, stellenart: stellenArt.value }),
+        einh.element, tol.hinweis, probeOrt, ersatzOrt),
+      rechenDaten: () => {
+        let tw = {};
+        try { tw = tol.wert(); } catch (e) { /* ungueltige Toleranz: Vorgabe */ }
+        return Object.assign({ zeilen: zeilen.map(z => ({ name: z.name, formel: z.formel, einheit: z.einheit || '' })), stellen: Number(stellen.value) || 0,
+          stellenart: stellenArt.value, ersatz: ersatz.filter(e => e.name).map(e => ({ name: e.name, formel: e.formel || e.name, stellen: e.stellen, einheit: e.einheit })) }, tw);
+      },
       zeigen(res) {
         letzte = res;
+        if (frueher().map(z => z.name + '|' + z.einheit).join(',') !== ersatzSchluessel) ersatzZeichnen();
+        else ersatzFuellen();
         zeilen.forEach((z, i) => ausgabeFuellen(i));
         L.setzen(moodleOrt, res.moodle ? [el('span', { class: 'leise klein', text: 'Für Moodle: ' }), el('code', { class: 'fr-formel', text: res.moodle })] : null);
         probeZeichnen();
         if (!einh.element.contains(document.activeElement)) einh.zeichnen();
       },
       wert: () => Object.assign({ zeilen: zeilen.map(z => ({ name: z.name, formel: z.formel, einheit: z.einheit || '' })),
-        stellen: Number(stellen.value), stellenart: stellenArt.value }, tol.wert(), einh.wert()),
+        stellen: Number(stellen.value), stellenart: stellenArt.value,
+        ersatz: ersatz.filter(e => e.name).map(e => ({ name: e.name, formel: e.formel || e.name, stellen: e.stellen, einheit: e.einheit })) }, tol.wert(), einh.wert()),
     };
+    ersatzZeichnen();
+    return selbst;
   }
 
   // --- Standardwerte ---
