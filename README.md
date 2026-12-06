@@ -5,7 +5,7 @@ und Wochenplan, Prüfungen und Bewertung, Formulare – für das Kollegium, im e
 Technik wie Lernbüro MT und TrackingDRS: Python ohne Framework, SQLite, Oberfläche ohne Build-Schritt, Pakete nur aus
 den Paketquellen (Ubuntu 24.04).
 
-Das Konzept (Fassung 2, freigegeben am 14.11.2026) liegt in `docs/KONZEPT.html`.
+Das Konzept (Fassung 2, freigegeben am 14.11.2026) liegt in `docs/KONZEPT.html`. Stand und offene Punkte der Moodle-Tests stehen in `docs/MOODLE-TESTS.md`.
 
 > **Nur die Abwesenheitsliste?** Es gibt sie als eigenes Programm ohne Server (Windows, macOS, Linux) zum
 > Herunterladen: [standalone/README.md](standalone/README.md#download).
