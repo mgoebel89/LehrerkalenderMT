@@ -732,6 +732,55 @@ MIGRATIONEN = [
         lehrkraft_id INTEGER REFERENCES lehrkraft(id) ON DELETE SET NULL,
         zeit TEXT NOT NULL)
     """,
+    # 31: Fragensammlung fuer Moodle-Tests und Papiertests (0.34.0): Kategorien je Lernfeld (Themen, beliebig tief),
+    #     Aufgaben (Ausgangstext + Teilaufgaben mit Fragetyp, Punkten und typabhaengigen Daten als JSON) und Bilder der
+    #     Aufgaben. Sichtbar fuer alle im Bildungsgang (wie die Bausteine der Planung), aendern darf, wer sie angelegt hat.
+    """
+    CREATE TABLE frage_kategorie (
+        id INTEGER PRIMARY KEY,
+        lernfeld_id INTEGER NOT NULL REFERENCES lernfeld(id) ON DELETE CASCADE,
+        eltern_id INTEGER REFERENCES frage_kategorie(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        reihenfolge INTEGER NOT NULL DEFAULT 0,
+        besitzer_id INTEGER REFERENCES lehrkraft(id) ON DELETE SET NULL,
+        erstellt TEXT NOT NULL);
+    CREATE INDEX frage_kategorie_lf ON frage_kategorie (lernfeld_id, eltern_id);
+    CREATE TABLE aufgabe (
+        id INTEGER PRIMARY KEY,
+        kategorie_id INTEGER NOT NULL REFERENCES frage_kategorie(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL DEFAULT '',
+        bauart TEXT NOT NULL DEFAULT '',
+        reihenfolge INTEGER NOT NULL DEFAULT 0,
+        quelle TEXT NOT NULL DEFAULT '',
+        besitzer_id INTEGER REFERENCES lehrkraft(id) ON DELETE SET NULL,
+        erstellt TEXT NOT NULL,
+        geaendert TEXT NOT NULL);
+    CREATE INDEX aufgabe_kategorie ON aufgabe (kategorie_id, reihenfolge);
+    CREATE TABLE aufgabe_teil (
+        id INTEGER PRIMARY KEY,
+        aufgabe_id INTEGER NOT NULL REFERENCES aufgabe(id) ON DELETE CASCADE,
+        reihenfolge INTEGER NOT NULL DEFAULT 0,
+        typ TEXT NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        text TEXT NOT NULL DEFAULT '',
+        punkte REAL NOT NULL DEFAULT 1,
+        abzug REAL NOT NULL DEFAULT 0,
+        feedback TEXT NOT NULL DEFAULT '',
+        daten TEXT NOT NULL DEFAULT '{}');
+    CREATE INDEX aufgabe_teil_aufgabe ON aufgabe_teil (aufgabe_id, reihenfolge);
+    CREATE TABLE aufgabe_bild (
+        id INTEGER PRIMARY KEY,
+        aufgabe_id INTEGER REFERENCES aufgabe(id) ON DELETE CASCADE,
+        besitzer_id INTEGER REFERENCES lehrkraft(id) ON DELETE SET NULL,
+        name TEXT NOT NULL,
+        typ TEXT NOT NULL,
+        daten BLOB NOT NULL,
+        breite INTEGER NOT NULL DEFAULT 0,
+        hoehe INTEGER NOT NULL DEFAULT 0,
+        erstellt TEXT NOT NULL);
+    CREATE INDEX aufgabe_bild_aufgabe ON aufgabe_bild (aufgabe_id)
+    """,
 ]
 
 
