@@ -381,6 +381,24 @@ def text(b):
     return _aus(b, "text", {}, GRAD)
 
 
+def eingesetzt(b, werte, stellen=None):
+    """Baum mit eingesetzten Zahlen (fuers Loesungsblatt): Namen aus werte -> Zahl (negative in Klammern)."""
+    def ersetzen(x):
+        if x[0] == "n" and x[1] in werte:
+            t = zahl_text(werte[x[1]], stellen)
+            if t.startswith("-") or "·10^" in t:
+                t = "(" + t.replace("-", "−", 1) + ")"
+            return ("w", t)
+        if x[0] in ("neg",):
+            return (x[0], ersetzen(x[1]))
+        if x[0] == "f":
+            return ("f", x[1], [ersetzen(a) for a in x[2]])
+        if x[0] in _STUFE:
+            return (x[0], ersetzen(x[1]), ersetzen(x[2]))
+        return x
+    return text(ersetzen(b))
+
+
 def moodle(b, zeilen=None, winkel=GRAD, umbenennen=None):
     """Baum -> Moodle-Formel. zeilen: {name: baum} werden eingesetzt, alle anderen Namen werden {name}."""
     return _aus(b, "moodle", zeilen or {}, winkel, umbenennen or {})
@@ -392,6 +410,8 @@ def _aus(b, art, zeilen, winkel, umbenennen=None):
         return "(" + s + ")" if klammer else s
 
     k = b[0]
+    if k == "w":            # eingesetzter Wert (Text), siehe eingesetzt()
+        return b[1]
     if k == "z":
         s = _zahl_moodle(b)
         return s.replace(".", ",") if art == "text" else s

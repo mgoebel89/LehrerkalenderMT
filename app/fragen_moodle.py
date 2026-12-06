@@ -573,9 +573,14 @@ def _esc(s):
 
 
 class _Schreiber:
-    def __init__(self, con):
+    def __init__(self, con, schlagwort="", verkleinern=False):
         self.con = con
+        self.schlagwort = schlagwort
+        self.verkleinern = verkleinern
         self.zeilen = ['<?xml version="1.0" encoding="UTF-8"?>', "<quiz>"]
+
+    def tags(self):
+        return "<tags><tag><text>%s</text></tag></tags>" % _esc(self.schlagwort) if self.schlagwort else ""
 
     def textfeld(self, tag, text):
         """HTML mit Bildern der Sammlung -> <tag format="html"><text>…</text><file …/></tag>."""
@@ -592,13 +597,16 @@ class _Schreiber:
                 z = self.con.execute("SELECT name, daten FROM aufgabe_bild WHERE id = ?", (bid,)).fetchone()
                 if z is None:
                     return m.group(0)
-                name, stamm, nr = z["name"], z["name"].rsplit(".", 1), 2
+                daten, name = z["daten"], z["name"]
+                if self.verkleinern:
+                    daten, name = verkleinert(daten, name)
+                stamm, nr = name.rsplit(".", 1), 2
                 while name in namen.values():
                     name = "%s-%d.%s" % (stamm[0], nr, stamm[1] if len(stamm) > 1 else "png")
                     nr += 1
                 namen[bid] = name
                 dateien.append('<file name="%s" path="/" encoding="base64">%s</file>'
-                               % (html.escape(name, quote=True), base64.b64encode(z["daten"]).decode()))
+                               % (html.escape(name, quote=True), base64.b64encode(daten).decode()))
             return "@@PLUGINFILE@@/" + urllib.parse.quote(namen[bid])
         text = fragen.BILD_IN_TEXT.sub(ersetzen, text or "")
         return _cdata(text), "".join(dateien)
@@ -611,7 +619,7 @@ class _Schreiber:
     def kopf(self, typ, name, text, punkte, abzug, feedback=""):
         return ['<question type="%s">' % typ, "<name><text>%s</text></name>" % _esc(name), self.textfeld("questiontext", text),
                 self.textfeld("generalfeedback", feedback), "<defaultgrade>%.7f</defaultgrade>" % punkte,
-                "<penalty>%.7f</penalty>" % abzug, "<hidden>0</hidden>", "<idnumber></idnumber>"]
+                "<penalty>%.7f</penalty>" % abzug, "<hidden>0</hidden>", "<idnumber></idnumber>", self.tags()]
 
     def einheiten(self, d):
         z = []
@@ -662,7 +670,7 @@ class _Schreiber:
     def teil(self, t, name, text, rechnung=None):
         d = t["daten"]
         if t["typ"] == "roh":
-            self.zeilen.append(_roh_umbenennen(d["xml"], name, t["punkte"]))
+            self.zeilen.append(_roh_umbenennen(d["xml"], name, t["punkte"], self.schlagwort))
             return
         typ = {"multichoice": "multichoice", "numerisch": "numerical", "freitext": "essay"}.get(t["typ"]) or d.get("moodle_typ", "calculated")
         if t["typ"] == "berechnet" and "zeilen" in d:
@@ -722,7 +730,7 @@ class _Schreiber:
         return "\n".join(self.zeilen + ["</quiz>", ""])
 
 
-def _roh_umbenennen(xml_text, name, punkte):
+def _roh_umbenennen(xml_text, name, punkte, schlagwort=""):
     q = ET.fromstring(xml_text)
     n = q.find("name/text")
     if n is not None:
@@ -730,7 +738,48 @@ def _roh_umbenennen(xml_text, name, punkte):
     g = q.find("defaultgrade")
     if g is not None:
         g.text = "%.7f" % punkte
+    if schlagwort:
+        tags = q.find("tags")
+        if tags is None:
+            tags = ET.SubElement(q, "tags")
+        if schlagwort not in [t.text for t in tags.findall("tag/text")]:
+            ET.SubElement(ET.SubElement(tags, "tag"), "text").text = schlagwort
     return ET.tostring(q, encoding="unicode")
+
+
+MAX_KANTE = 1600            # Bilder fuer Moodle-Tests: laengste Kante in Pixel
+MAX_BYTES = 300 * 1024
+
+
+def verkleinert(daten, name):
+    """Grosse Bilder fuer den Moodle-Export verkleinern (laengste Kante 1600 px, sonst als JPEG neu kodieren);
+    kleine bleiben, wie sie sind. Ohne Pillow: unveraendert."""
+    masse = fragen.bild_masse(daten)
+    if not masse or (max(masse[1], masse[2]) <= MAX_KANTE and len(daten) <= MAX_BYTES):
+        return daten, name
+    try:
+        from PIL import Image
+        import io
+        bild = Image.open(io.BytesIO(daten))
+        bild.load()
+        bild.thumbnail((MAX_KANTE, MAX_KANTE))
+        aus = io.BytesIO()
+        stamm = name.rsplit(".", 1)[0]
+        if bild.mode in ("RGBA", "LA", "P") and masse[0] != "image/jpeg":
+            bild.save(aus, "PNG", optimize=True)
+            neu, endung = aus.getvalue(), "png"
+            if len(neu) > MAX_BYTES:          # Foto als PNG: lieber JPEG auf weissem Grund
+                grund = Image.new("RGB", bild.size, (255, 255, 255))
+                grund.paste(bild.convert("RGBA"), mask=bild.convert("RGBA").split()[3])
+                aus = io.BytesIO()
+                grund.save(aus, "JPEG", quality=85, optimize=True)
+                neu, endung = aus.getvalue(), "jpg"
+        else:
+            bild.convert("RGB").save(aus, "JPEG", quality=85, optimize=True)
+            neu, endung = aus.getvalue(), "jpg"
+        return (neu, "%s.%s" % (stamm, endung)) if len(neu) < len(daten) else (daten, name)
+    except Exception:          # kaputtes oder exotisches Bild: lieber unveraendert exportieren
+        return daten, name
 
 
 def buchstabe(nr):
@@ -749,24 +798,29 @@ def exportieren(con, aufgabe_ids, bauart_vorgabe="beschreibung"):
         if segmente != letzte:
             s.kategorie(segmente)
             letzte = segmente
-        teile = [dict(z) for z in con.execute("SELECT * FROM aufgabe_teil WHERE aufgabe_id = ? ORDER BY reihenfolge, id", (aid,))]
-        for t in teile:
-            t["daten"] = json.loads(t["daten"] or "{}")
-        rechnung = _rechnung_export(a, teile)
-        if not teile:
-            s.beschreibung(a["name"], a["text"])
-        elif len(teile) == 1 and not a["text"]:
-            s.teil(teile[0], a["name"], teile[0]["text"], rechnung)
-        else:
-            bauart = a["bauart"] or bauart_vorgabe
-            if rechnung and set(formel.PLATZHALTER.findall(a["text"] or "")) & {v["name"] for v in rechnung["variablen"]}:
-                bauart = "einzeln"   # Moodle setzt Variablen nur in berechneten Fragen ein, nicht in der Beschreibung
-            if bauart == "beschreibung" and a["text"]:
-                s.beschreibung(a["name"] + " Beschreibung", a["text"])
-            for nr, t in enumerate(teile, 1):
-                text = t["text"] if bauart == "beschreibung" else (a["text"] or "") + t["text"]
-                s.teil(t, "%s %s" % (a["name"], buchstabe(nr)), text, rechnung)
+        aufgabe_schreiben(s, a, a["name"], bauart_vorgabe)
     return s.ergebnis()
+
+
+def aufgabe_schreiben(s, a, name, bauart_vorgabe="beschreibung"):
+    """Eine Aufgabe als Frage(n): einfache Frage, Beschreibung oder Ausgangstext + Teilaufgaben 'Name A', 'Name B' …"""
+    teile = [dict(z) for z in s.con.execute("SELECT * FROM aufgabe_teil WHERE aufgabe_id = ? ORDER BY reihenfolge, id", (a["id"],))]
+    for t in teile:
+        t["daten"] = json.loads(t["daten"] or "{}")
+    rechnung = _rechnung_export(a, teile)
+    if not teile:
+        s.beschreibung(name, a["text"])
+    elif len(teile) == 1 and not a["text"]:
+        s.teil(teile[0], name, teile[0]["text"], rechnung)
+    else:
+        bauart = a["bauart"] or bauart_vorgabe
+        if rechnung and set(formel.PLATZHALTER.findall(a["text"] or "")) & {v["name"] for v in rechnung["variablen"]}:
+            bauart = "einzeln"   # Moodle setzt Variablen nur in berechneten Fragen ein, nicht in der Beschreibung
+        if bauart == "beschreibung" and a["text"]:
+            s.beschreibung(name + " Beschreibung", a["text"])
+        for nr, t in enumerate(teile, 1):
+            text = t["text"] if bauart == "beschreibung" else (a["text"] or "") + t["text"]
+            s.teil(t, "%s %s" % (name, buchstabe(nr)), text, rechnung)
 
 
 def _geteilt_name(aid, v, saetze):

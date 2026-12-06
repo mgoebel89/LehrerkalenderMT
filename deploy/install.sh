@@ -24,11 +24,14 @@ for befehl in python3 openssl nft git; do command -v "$befehl" >/dev/null || feh
 python3 -c 'import icalendar, recurring_ical_events' 2>/dev/null || fehlt=1   # Schulkalender-Abo (ICS)
 python3 -c 'import reportlab, pypdf, PIL' 2>/dev/null || fehlt=1   # PDF (Formulare, Feedbackboegen, Protokolle)
 python3 -c 'import cryptography' 2>/dev/null || fehlt=1   # Paperless-Zugaenge verschluesselt (Dokumente)
+[ -e /usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf ] || fehlt=1   # Papiertest-PDF (wie Calibri)
+[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ] || fehlt=1            # Sonderzeichen im Papiertest
 if [ -n "$fehlt" ]; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q >/dev/null
   apt-get install -y -q python3 openssl nftables git ca-certificates tzdata python3-icalendar \
-    python3-recurring-ical-events python3-reportlab python3-pypdf python3-pil python3-cryptography >/dev/null
+    python3-recurring-ical-events python3-reportlab python3-pypdf python3-pil python3-cryptography \
+    fonts-crosextra-carlito fonts-dejavu-core >/dev/null
 fi
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "Lehrerkalender MT braucht Python 3.11 oder neuer."; exit 1; }
 

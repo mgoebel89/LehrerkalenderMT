@@ -21,7 +21,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, abos, abwesenheiten, beobachtungen, db, exporte, formulare, fotoimport, fotos, formel, fragen, fragen_moodle, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, qr, schuelerliste, schule, stundenplan, totp, updates, vpn, wiederherstellung
+from . import VERSION, abos, abwesenheiten, beobachtungen, db, exporte, formulare, fotoimport, fotos, formel, fragen, fragen_moodle, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, pruefungstest, qr, schuelerliste, schule, stundenplan, totp, updates, vpn, wiederherstellung
 
 BASIS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(BASIS, "web")
@@ -257,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
                 stundenplan.StundenplanFehler, planung.PlanungFehler, abos.AboFehler, pruefungen.PruefungFehler,
                 updates.UpdateFehler, schule.SchuleFehler, formulare.FormularFehler, vpn.VpnFehler, kollegium.KollegiumFehler,
                 wiederherstellung.WiederherstellungFehler, schuelerliste.SchuelerFehler, beobachtungen.BeobachtungFehler, fotoimport.ImportFehler, abwesenheiten.AbwesenheitFehler,
-                fragen.FragenFehler) as f:
+                fragen.FragenFehler, pruefungstest.TestFehler) as f:
             self.fehler(400, str(f))
         except (BrokenPipeError, ConnectionResetError, ssl.SSLError, socket.timeout):
             pass
@@ -1396,6 +1396,38 @@ def api_export(h, con, daten, pid):
     h.antwort(200, {"notenspalte": exporte.notenspalte(con, k["id"], int(pid)), "ohne_email": ohne})
 
 
+def api_test(h, con, daten, pid):
+    """Test der Pruefung aus der Fragensammlung (0.36.0): Zusammenstellung und Druckeinstellungen."""
+    k = h.konto(con)
+    h.antwort(200, pruefungstest.holen(con, k, _ganzzahl(pid)))
+
+
+def api_test_speichern(h, con, daten, pid):
+    k = h.konto(con)
+    with db.transaktion(con):
+        geaendert = pruefungstest.speichern(con, k, _ganzzahl(pid), daten)
+    h.antwort(200, dict(pruefungstest.holen(con, k, int(pid)), struktur_geaendert=geaendert))
+
+
+def api_test_struktur(h, con, daten, pid):
+    k = h.konto(con)
+    with db.transaktion(con):
+        pruefungstest.struktur_uebernehmen(con, k, _ganzzahl(pid))
+    h.antwort(200, pruefungstest.holen(con, k, int(pid)))
+
+
+def api_test_moodle(h, con, daten, pid):
+    k = h.konto(con)
+    text, name, _ = pruefungstest.moodle_xml(con, k, _ganzzahl(pid))
+    h.herunterladen(text.encode("utf-8"), "application/xml", name)
+
+
+def api_test_pdf(h, con, daten, pid):
+    k = h.konto(con)
+    inhalt, name = pruefungstest.papier_pdf(con, k, _ganzzahl(pid), h.abfrage("art") or "test", h.abfrage("variante") or None)
+    h.herunterladen(inhalt, "application/pdf", name)
+
+
 def api_ergebnis_pdf(h, con, daten, pid):
     k = h.konto(con)
     inhalt, name = exporte.ergebnis_pdf(con, k["id"], _ganzzahl(pid), k["name"])
@@ -1880,6 +1912,11 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("GET", r"/api/pruefung/" + ID + r"/ergebnis\.pdf", api_ergebnis_pdf),
     ("GET", r"/api/pruefung/" + ID + r"/rueckmeldung\.pdf", api_rueckmeldung_pdf),
     ("GET", r"/api/pruefung/" + ID + r"/moodle\.csv", api_moodle_export),
+    ("GET", r"/api/pruefung/" + ID + "/test", api_test),
+    ("POST", r"/api/pruefung/" + ID + "/test", api_test_speichern),
+    ("POST", r"/api/pruefung/" + ID + "/test/struktur", api_test_struktur),
+    ("GET", r"/api/pruefung/" + ID + r"/test/moodle\.xml", api_test_moodle),
+    ("GET", r"/api/pruefung/" + ID + r"/test/papier\.pdf", api_test_pdf),
     ("POST", r"/api/pruefung/" + ID, _pr_schritt(lambda con, k, d, i: pruefungen.pruefung_speichern(con, k["id"], d, i))),
     ("POST", r"/api/pruefung/" + ID + "/loeschen", _pr_schritt(lambda con, k, d, i: pruefungen.pruefung_loeschen(con, k["id"], i))),
     ("POST", r"/api/pruefung/" + ID + "/bewertung/" + ID, api_bewertung),
