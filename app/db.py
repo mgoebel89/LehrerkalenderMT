@@ -786,6 +786,11 @@ MIGRATIONEN = [
     """
     ALTER TABLE aufgabe ADD COLUMN rechnung TEXT NOT NULL DEFAULT ''
     """,
+    # 33: Test einer Pruefung aus der Fragensammlung (0.36.0): Aufgaben und Themen in Reihenfolge, Schlagwort fuer
+    # Moodle, Druckeinstellungen des Papiertests (JSON, leer = kein Test).
+    """
+    ALTER TABLE pruefung ADD COLUMN test TEXT NOT NULL DEFAULT ''
+    """,
 ]
 
 

@@ -170,7 +170,7 @@ const Fragen = (() => {
     const alle = alleKategorien();
     if (!alle.some(k => k.id === F.kategorie)) F.kategorie = alle.length ? alle[0].id : null;
     F.aufgaben = F.kategorie ? (await L.api('GET', '/api/fragen/kategorie/' + F.kategorie)).aufgaben : [];
-    zeichnen();
+    if (ort && ort.isConnected) zeichnen();   // auch aus dem Test einer Pruefung heraus aufrufbar (dann ohne Sammlung)
   }
 
   function alleKategorien() {
@@ -312,6 +312,20 @@ const Fragen = (() => {
     if (!a.darf) return aufgabeAnsehen(a);
     const r = await aufgabeEditor(a);
     if (r) { F.kategorie = r.kategorie_id; await laden(); }
+  }
+
+  // Aufgabe von woanders oeffnen (Test einer Pruefung): eigene bearbeiten, fremde ansehen; danach() nach dem Speichern
+  async function oeffnen(id, danach) {
+    let a;
+    try {
+      a = await L.api('GET', '/api/aufgabe/' + id);
+      if (a.lernfeld && (!F.daten || F.bg !== a.lernfeld.bildungsgang_id)) {
+        F.daten = await L.api('GET', '/api/fragen?bildungsgang=' + a.lernfeld.bildungsgang_id);
+        F.bg = F.daten.bildungsgang_id;
+      }
+    } catch (e) { return L.meldung(e.message, true); }
+    const r = a.darf ? await aufgabeEditor(a) : await aufgabeAnsehen(a);
+    if (r && a.darf && danach) await danach();
   }
 
   function aufgabeAnsehen(a) {
@@ -1014,5 +1028,5 @@ const Fragen = (() => {
     }
   }
 
-  return { zeigen, editor, verkleinern };
+  return { zeigen, editor, verkleinern, oeffnen };
 })();

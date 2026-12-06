@@ -348,6 +348,7 @@ const Pruefungen = (() => {
         el('span', { text: E.herkunft })),
       el('div', { class: 'zeile' },
         segment([['bewerten', 'Bewerten']].concat(hatTeams(p) ? [['teams', 'Teams' + (p.teams.length ? ' (' + p.teams.length + ')' : '')]] : [],
+          p.art === 'schriftlich' || p.test ? [['test', 'Test' + (p.test ? ' (' + p.test + ')' : '')]] : [],
           [['fragen', 'Fragen' + (p.fragen.length ? ' (' + p.fragen.length + ')' : '')], ['auswertung', 'Auswertung'], ['export', 'Export']]),
           reiter, w => { reiter = w; detailZeichnen(); }),
         kopfStatistik(st)),
@@ -370,6 +371,7 @@ const Pruefungen = (() => {
   }
 
   function zeichneRumpf(rumpf) {
+    if (reiter === 'test') return L.setzen(rumpf, PruefungsTest.ansicht(E.pruefung, () => detailZeigen(E.pruefung.id)));
     if (!E.schueler.length) {
       return L.setzen(rumpf, el('div', { class: 'leer' }, 'Für diese Klasse gibt es noch keine Schülerliste. ', el('a', { href: '#klassen', text: 'Schülerliste anlegen (Klassen)' })));
     }

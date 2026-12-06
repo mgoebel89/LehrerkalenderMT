@@ -791,6 +791,10 @@ def _aus_zeile(z, con=None, lid=None):
     p = dict(z)
     p["struktur"] = json.loads(p["struktur"])
     p["artname"] = ARTEN.get(p["art"], p["art"])
+    try:                                    # Test aus der Fragensammlung (0.36.0): hier nur die Zahl der Eintraege
+        p["test"] = len([e for e in json.loads(p.get("test") or "{}").get("eintraege", []) if e.get("art") == "aufgabe"])
+    except (ValueError, AttributeError):
+        p["test"] = 0
     if con is not None:
         p["termine"] = termine(con, p)
         p["hinweise"] = termin_hinweise(con, lid, p["klasse_id"], p["termine"]) if p["stand"] in ("geplant", "angekuendigt") else []
