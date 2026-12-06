@@ -20,7 +20,7 @@ import re
 import urllib.parse
 import xml.etree.ElementTree as ET
 
-from . import db, fragen
+from . import db, formel, fragen
 from .fragen import FragenFehler, natuerlich
 
 MAX_XML = 30 * 1024 * 1024
@@ -232,6 +232,13 @@ class _Leser:
                                               "anteil": _zahl(a.get("fraction"), 0), "feedback": self.textfeld(a, "feedback")}
                                              for a in q.findall("answer")],
                                "variablen": variablen}, **self.einheit_optionen(q, name))
+            for v in variablen:   # beim Export geteilte Variablen (ub_lk1a2b3) wieder unter ihrem Namen
+                m = GETEILT.match(v["name"])
+                if m and v["status"] == "shared":
+                    e["text"] = e["text"].replace("{%s}" % v["name"], "{%s}" % m.group(1))
+                    for x in e["daten"]["antworten"]:
+                        x["formel"] = x["formel"].replace("{%s}" % v["name"], "{%s}" % m.group(1))
+                    v["name"] = m.group(1)
         else:
             e["typ"] = "roh"
             e["daten"] = {"moodle_typ": mt, "xml": e["xml"]}
@@ -276,17 +283,53 @@ def _gruppieren(eintraege):
         teile.sort()
         gruppen[i] = (basis, [j for _, j in teile])
         benutzt.update(j for _, j in teile)
+    # ohne Beschreibung: "X A", "X B", ... derselben Kategorie (Export "Ausgangstext bei jeder Teilaufgabe")
+    reihen = {}
+    for j, x in enumerate(eintraege):
+        m = re.match(r"^(.*\S)\s+([A-Z])$", x["name"])
+        if j not in benutzt and j not in gruppen and x["typ"] != "beschreibung" and m:
+            reihen.setdefault((x["lf"], tuple(x["kategorie"]), m.group(1)), []).append((ord(m.group(2)) - 64, j))
+    ohne = {}
+    for (_, _, basis), liste in reihen.items():
+        liste.sort()
+        if len(liste) >= 2 and [n for n, _ in liste] == list(range(1, len(liste) + 1)):
+            ohne[liste[0][1]] = (basis, [j for _, j in liste])
+            benutzt.update(j for _, j in liste[1:])
     aufgaben = []
     for i, e in enumerate(eintraege):
         if i in benutzt:
             continue
-        if i in gruppen:
+        if i in ohne:
+            basis, teile = ohne[i]
+            teile = [eintraege[j] for j in teile]
+            text = _gemeinsamer_anfang([t["text"] for t in teile])
+            if text:
+                for t in teile:
+                    t["text"] = t["text"][len(text):]
+            aufgaben.append({"name": basis, "text": text, "lf": e["lf"], "kategorie": e["kategorie"], "teile": teile,
+                             "bauart": "einzeln" if text else ""})
+        elif i in gruppen:
             basis, teile = gruppen[i]
             aufgaben.append({"name": basis if teile else e["name"], "text": e["text"], "lf": e["lf"], "kategorie": e["kategorie"],
                              "teile": [eintraege[j] for j in teile]})
         else:
             aufgaben.append({"name": e["name"], "text": "", "lf": e["lf"], "kategorie": e["kategorie"], "teile": [e]})
     return aufgaben
+
+
+def _gemeinsamer_anfang(texte):
+    """Gleicher Anfang aller Texte bis zum Ende eines Absatzes (Ausgangstext, der bei jeder Teilaufgabe steht)."""
+    anfang = texte[0]
+    for t in texte[1:]:
+        n = 0
+        while n < min(len(anfang), len(t)) and anfang[n] == t[n]:
+            n += 1
+        anfang = anfang[:n]
+    ende = max(anfang.rfind("</p>"), anfang.rfind("</div>"), anfang.rfind("</table>"))
+    if ende < 0:
+        return ""
+    anfang = anfang[:anfang.index(">", ende) + 1]
+    return anfang if all(t[len(anfang):].strip() for t in texte) else ""
 
 
 def _lernfelder(con, bildungsgang_id):
@@ -332,7 +375,7 @@ def pruefen(con, text, bildungsgang_id=None, lernfeld_id=None):
                 doppelt += 1
     nummern = sorted({a["lf"] for a in aufgaben if a["lf"]}, key=natuerlich)
     return {"fragen": len(eintraege), "aufgaben": len(aufgaben), "typen": typen,
-            "mehrteilig": [{"name": a["name"], "teile": len(a["teile"])} for a in aufgaben if a["text"] and a["teile"]],
+            "mehrteilig": [{"name": a["name"], "teile": len(a["teile"])} for a in aufgaben if len(a["teile"]) > 1 or a["text"] and a["teile"]],
             "kategorien": list(kategorien.values()), "lernfeld_nummern": nummern,
             "ohne_lernfeld": any(k["lernfeld_id"] is None for k in kategorien.values()),
             "bilder": leser.bilder, "hinweise": leser.hinweise, "doppelt": doppelt}
@@ -385,10 +428,15 @@ def einlesen(con, konto, text, bildungsgang_id=None, lernfeld_id=None, doppelte=
             teil, roh = _teil_aus_moodle(t)
             als_roh += roh
             teile.append(teil)
+        rechnung = _rechnung_zusammenfuehren(teile)
+        for t in teile:
+            t.pop("_umwandlung", None)
+            t.pop("_neu", None)
         jetzt = db.jetzt()
         reihe = con.execute("SELECT COALESCE(MAX(reihenfolge), 0) + 1 FROM aufgabe WHERE kategorie_id = ?", (eltern,)).fetchone()[0]
-        aid = con.execute("INSERT INTO aufgabe (kategorie_id, name, text, reihenfolge, quelle, besitzer_id, erstellt, geaendert) "
-                          "VALUES (?, ?, ?, ?, 'moodle', ?, ?, ?)", (eltern, name, fragen.bereinigen(a["text"]), reihe, lid, jetzt, jetzt)).lastrowid
+        aid = con.execute("INSERT INTO aufgabe (kategorie_id, name, text, bauart, reihenfolge, quelle, besitzer_id, erstellt, geaendert, rechnung) "
+                          "VALUES (?, ?, ?, ?, ?, 'moodle', ?, ?, ?, ?)", (eltern, name, fragen.bereinigen(a["text"]), a.get("bauart", ""), reihe, lid,
+                                                                           jetzt, jetzt, json.dumps(rechnung, ensure_ascii=False) if rechnung else "")).lastrowid
         fragen._teile_schreiben(con, lid, aid, fragen.bereinigen(a["text"]), teile)
         angelegt += 1
     if als_roh:
@@ -396,6 +444,89 @@ def einlesen(con, konto, text, bildungsgang_id=None, lernfeld_id=None, doppelte=
     gross = [b for b in gross if con.execute("SELECT aufgabe_id FROM aufgabe_bild WHERE id = ?", (b,)).fetchone() is not None]
     return {"aufgaben": angelegt, "uebersprungen": uebersprungen, "kategorien_neu": kategorien_neu, "grosse_bilder": gross,
             "hinweise": leser.hinweise}
+
+
+GETEILT = re.compile(r"^([A-Za-z][A-Za-z0-9_]*?)_lk[0-9a-f]{5}$")   # beim Export geteilte Variablen (siehe _geteilt_name)
+
+
+def _ersetze_namen(text, alt, neu, klammern):
+    if klammern:
+        return text.replace("{%s}" % alt, "{%s}" % neu)
+    return re.sub(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(alt), neu, text)
+
+
+def _berechnet_umwandeln(teil):
+    """Moodle-Daten einer berechneten Frage -> neue Form mit Rechnung (eine Zeile) oder None, wenn das nicht sicher geht.
+    Rueckgabe (daten, variablen [{name, von, bis, stellen, werte}], winkel); Text und Formel mit bereinigten Namen."""
+    d = teil["daten"]
+    antworten = d.get("antworten") or []
+    if len(antworten) != 1 or antworten[0]["anteil"] < 99.99 or antworten[0]["toleranzart"] not in (1, 2):
+        return None
+    a = antworten[0]
+    moodle_formel = a["formel"]
+    variablen = []
+    for v in d.get("variablen") or []:
+        name = v["name"]
+        m = GETEILT.match(name)
+        if m and v.get("status") == "shared":
+            moodle_formel = _ersetze_namen(moodle_formel, name, m.group(1), True)
+            teil["text"] = _ersetze_namen(teil["text"], name, m.group(1), True)
+            name = m.group(1)
+        if not formel.VARIABLE.match(name) or name in formel.RESERVIERT or not v.get("werte"):
+            return None
+        variablen.append({"name": name, "von": min(v["min"], v["max"]), "bis": max(v["min"], v["max"]), "stellen": max(0, min(10, v["stellen"])),
+                          "werte": v["werte"]})
+    try:
+        text, winkel = formel.aus_moodle(moodle_formel)
+    except formel.FormelFehler:
+        return None
+    daten = {"zeilen": [{"name": "Ergebnis", "formel": text, "einheit": ""}],
+             "toleranz": a["toleranz"] * 100 if a["toleranzart"] == 1 else a["toleranz"],
+             "toleranzart": "relativ" if a["toleranzart"] == 1 else "absolut",
+             "stellen": a["stellen"], "stellenart": "nachkomma" if a["format"] == 1 else "signifikant"}
+    for k in ("einheiten", "anzeige", "einheit_abzug", "einheit_bewertung", "einheit_links"):
+        if k in d:
+            daten[k] = d[k]
+    return daten, variablen, winkel
+
+
+def _rechnung_zusammenfuehren(teile):
+    """Berechnete Teile einer Aufgabe (neue Form) bekommen gemeinsame Variablen; gleiche Namen mit anderen Werten werden
+    umbenannt (u2). Rueckgabe: Rechnung fuer die Aufgabe oder {} (dann bleiben die Teile in der Moodle-Form)."""
+    rechner = [t for t in teile if t.get("_umwandlung")]
+    if not rechner:
+        return {}
+    variablen, winkel = {}, None
+    for t in rechner:
+        daten, vs, w = t["_umwandlung"]
+        if winkel is not None and w != winkel:
+            return {}
+        winkel = w
+        for v in vs:
+            name, nr = v["name"], 2
+            while name in variablen and variablen[name]["werte"] != v["werte"]:
+                name = "%s%d" % (v["name"], nr)
+                nr += 1
+            if name != v["name"]:
+                daten["zeilen"][0]["formel"] = _ersetze_namen(daten["zeilen"][0]["formel"], v["name"], name, False)
+                t["text"] = _ersetze_namen(t["text"], v["name"], name, True)
+            variablen.setdefault(name, dict(v, name=name))
+    anzahl = min(len(v["werte"]) for v in variablen.values())
+    rechnung = {"variablen": [{k: v[k] for k in ("name", "von", "bis", "stellen")} for v in variablen.values()],
+                "saetze": [{n: v["werte"][i] for n, v in variablen.items()} for i in range(min(anzahl, 100))], "winkel": winkel}
+    try:
+        rechnung = fragen.pruefe_rechnung(rechnung)
+        bekannte = []
+        for nr, t in enumerate(rechner, 1):
+            daten = t["_umwandlung"][0]
+            if len(rechner) > 1:
+                daten["zeilen"][0]["name"] = "Ergebnis_%s" % buchstabe(nr)
+            t["_neu"] = fragen.pruefe_berechnet(daten, rechnung, bekannte)
+    except FragenFehler:
+        return {}
+    for t in rechner:
+        t["daten"] = t.pop("_neu")
+    return rechnung
 
 
 def _teil_aus_moodle(e):
@@ -414,6 +545,7 @@ def _teil_aus_moodle(e):
             teil["daten"] = fragen._pruefe_berechnet(teil["daten"])
             for a in teil["daten"]["antworten"]:
                 a["feedback"] = fragen.bereinigen(a["feedback"])
+            teil["_umwandlung"] = _berechnet_umwandeln(teil)
         elif e["typ"] == "beschreibung":   # einzelne Beschreibung ohne Teile kommt hier nicht an
             raise FragenFehler("Beschreibung")
         return teil, 0
@@ -496,12 +628,47 @@ class _Schreiber:
     def beschreibung(self, name, text):
         self.zeilen += self.kopf("description", name, text, 0, 0) + ["</question>"]
 
-    def teil(self, t, name, text):
+    def berechnet(self, d, text, r):
+        """Berechnete Frage mit Rechnung: Zeilen zu einer Formel zusammensetzen, Variablen als Datensaetze."""
+        baeume, geteilt = r["baeume"], r["geteilt"]
+        formel_text = formel.moodle(dict(baeume)[d["zeilen"][-1]["name"]], dict(baeume), r["winkel"], r["umbenennen"])
+        benutzt = re.findall(r"\{([A-Za-z][A-Za-z0-9_]*)\}", formel_text) + re.findall(r"\{([A-Za-z][A-Za-z0-9_]*)\}", text or "")
+        relativ = d["toleranzart"] == "relativ"
+        z = ["<synchronize>%d</synchronize>" % (1 if geteilt else 0), "<single>0</single>", "<answernumbering>abc</answernumbering>",
+             "<shuffleanswers>1</shuffleanswers>", "<correctfeedback><text></text></correctfeedback>",
+             "<partiallycorrectfeedback><text></text></partiallycorrectfeedback>", "<incorrectfeedback><text></text></incorrectfeedback>",
+             '<answer fraction="100"><text>%s</text><tolerance>%s</tolerance><tolerancetype>%d</tolerancetype>'
+             '<correctanswerformat>%d</correctanswerformat><correctanswerlength>%d</correctanswerlength>'
+             '<feedback format="html"><text></text></feedback></answer>'
+             % (_esc(formel_text), _z(d["toleranz"] / 100 if relativ else d["toleranz"]), 1 if relativ else 2,
+                2 if d["stellenart"] == "signifikant" else 1, d["stellen"])]
+        z += self.einheiten(d)
+        z.append("<dataset_definitions>")
+        for v in r["variablen"]:
+            name = r["umbenennen"].get(v["name"], v["name"])
+            if name not in benutzt:
+                continue
+            werte = [s[v["name"]] for s in r["saetze"]]
+            z.append("<dataset_definition><status><text>%s</text></status><name><text>%s</text></name><type>calculated</type>"
+                     "<distribution><text>uniform</text></distribution><minimum><text>%s</text></minimum><maximum><text>%s</text></maximum>"
+                     "<decimals><text>%d</text></decimals><itemcount>%d</itemcount><dataset_items>%s</dataset_items>"
+                     "<number_of_items>%d</number_of_items></dataset_definition>"
+                     % ("shared" if geteilt else "private", _esc(name), _z(v["von"]), _z(v["bis"]), v["stellen"], len(werte),
+                        "".join("<dataset_item><number>%d</number><value>%s</value></dataset_item>" % (i, _z(w))
+                                for i, w in enumerate(werte, 1)), len(werte)))
+        z.append("</dataset_definitions>")
+        return z
+
+    def teil(self, t, name, text, rechnung=None):
         d = t["daten"]
         if t["typ"] == "roh":
             self.zeilen.append(_roh_umbenennen(d["xml"], name, t["punkte"]))
             return
         typ = {"multichoice": "multichoice", "numerisch": "numerical", "freitext": "essay"}.get(t["typ"]) or d.get("moodle_typ", "calculated")
+        if t["typ"] == "berechnet" and "zeilen" in d:
+            typ = "calculated"
+            if rechnung["umbenennen"]:
+                text = formel.PLATZHALTER.sub(lambda m: "{%s}" % rechnung["umbenennen"].get(m.group(1), m.group(1)), text or "")
         z = self.kopf(typ, name, text, t["punkte"], t["abzug"], t["feedback"])
         if t["typ"] == "multichoice":
             z += ["<single>%s</single>" % ("true" if d["einzeln"] else "false"),
@@ -526,6 +693,8 @@ class _Schreiber:
                   "<attachments>%d</attachments>" % d["anhaenge"], "<attachmentsrequired>0</attachmentsrequired>", "<maxbytes>0</maxbytes>",
                   "<filetypeslist></filetypeslist>", self.textfeld("graderinfo", d["bewertungshinweis"]),
                   self.textfeld("responsetemplate", d["vorlage"])]
+        elif t["typ"] == "berechnet" and "zeilen" in d:
+            z += self.berechnet(d, text, rechnung)
         elif t["typ"] == "berechnet":
             z += ["<synchronize>%d</synchronize>" % d.get("synchronisieren", 0), "<single>0</single>", "<answernumbering>abc</answernumbering>",
                   "<shuffleanswers>1</shuffleanswers>", "<correctfeedback><text></text></correctfeedback>",
@@ -583,18 +752,42 @@ def exportieren(con, aufgabe_ids, bauart_vorgabe="beschreibung"):
         teile = [dict(z) for z in con.execute("SELECT * FROM aufgabe_teil WHERE aufgabe_id = ? ORDER BY reihenfolge, id", (aid,))]
         for t in teile:
             t["daten"] = json.loads(t["daten"] or "{}")
+        rechnung = _rechnung_export(a, teile)
         if not teile:
             s.beschreibung(a["name"], a["text"])
         elif len(teile) == 1 and not a["text"]:
-            s.teil(teile[0], a["name"], teile[0]["text"])
+            s.teil(teile[0], a["name"], teile[0]["text"], rechnung)
         else:
             bauart = a["bauart"] or bauart_vorgabe
+            if rechnung and set(formel.PLATZHALTER.findall(a["text"] or "")) & {v["name"] for v in rechnung["variablen"]}:
+                bauart = "einzeln"   # Moodle setzt Variablen nur in berechneten Fragen ein, nicht in der Beschreibung
             if bauart == "beschreibung" and a["text"]:
                 s.beschreibung(a["name"] + " Beschreibung", a["text"])
             for nr, t in enumerate(teile, 1):
                 text = t["text"] if bauart == "beschreibung" else (a["text"] or "") + t["text"]
-                s.teil(t, "%s %s" % (a["name"], buchstabe(nr)), text)
+                s.teil(t, "%s %s" % (a["name"], buchstabe(nr)), text, rechnung)
     return s.ergebnis()
+
+
+def _geteilt_name(aid, v, saetze):
+    """Name einer geteilten Variable: eindeutig je Aufgabe und Wertesaetzen (Moodle teilt Datensaetze je Kategorie und
+    nimmt bei gleichem Namen und Bereich den vorhandenen, auch nach einer Aenderung)."""
+    roh = "%s|%s|%s|%s|%s|%s" % (aid, v["name"], v["von"], v["bis"], v["stellen"], [s[v["name"]] for s in saetze])
+    return "%s_lk%s" % (v["name"], hashlib.sha1(roh.encode()).hexdigest()[:5])
+
+
+def _rechnung_export(a, teile):
+    """Rechnung der Aufgabe fuer den Export: Baeume aller Zeilen, bei mehreren berechneten Teilen geteilte Variablen."""
+    if not a["rechnung"]:
+        return None
+    r = json.loads(a["rechnung"])
+    r["baeume"] = []
+    rechner = [t for t in teile if t["typ"] == "berechnet" and "zeilen" in t["daten"]]
+    for t in rechner:
+        r["baeume"] += [(z["name"], formel.lesen(z["formel"])) for z in t["daten"]["zeilen"]]
+    r["geteilt"] = len(rechner) > 1
+    r["umbenennen"] = {v["name"]: _geteilt_name(a["id"], v, r["saetze"]) for v in r["variablen"]} if r["geteilt"] else {}
+    return r
 
 
 def kategorie_aufgaben(con, kid, mit_unterkategorien=True):

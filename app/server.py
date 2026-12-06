@@ -21,7 +21,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, abos, abwesenheiten, beobachtungen, db, exporte, formulare, fotoimport, fotos, fragen, fragen_moodle, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, qr, schuelerliste, schule, stundenplan, totp, updates, vpn, wiederherstellung
+from . import VERSION, abos, abwesenheiten, beobachtungen, db, exporte, formulare, fotoimport, fotos, formel, fragen, fragen_moodle, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, qr, schuelerliste, schule, stundenplan, totp, updates, vpn, wiederherstellung
 
 BASIS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(BASIS, "web")
@@ -772,6 +772,13 @@ def api_fragen_vorgaben(h, con, daten):
     with db.transaktion(con):
         v = fragen.vorgaben_setzen(con, k["id"], daten)
     h.antwort(200, {"ok": True, "vorgaben": v})
+
+
+def api_formel_rechnen(h, con, daten):
+    """Live-Vorschau des Formel-Editors: Zeilen wie im Heft, Werte, Moodle-Formel, Probe ueber alle Wertesaetze."""
+    h.konto(con)
+    satz = daten.get("satz")
+    h.antwort(200, formel.vorschau(daten.get("rechnung") or {}, daten.get("teile") or [], satz if isinstance(satz, int) else 0))
 
 
 # --- Planung (Stufe C1): Bibliothek, Themenfolge, Fliessen ---
@@ -1904,6 +1911,7 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("POST", r"/api/fragen/kategorie/" + ID + "/loeschen",
      _fragen_schritt(lambda con, k, d, i: fragen.kategorie_loeschen(con, k, i), "fragen_kategorie_geloescht")),
     ("POST", r"/api/fragen/vorgaben", api_fragen_vorgaben),
+    ("POST", r"/api/formel/rechnen", api_formel_rechnen),
     ("POST", r"/api/fragen/import/pruefen", api_fragen_import_pruefen),
     ("POST", r"/api/fragen/import/einlesen", api_fragen_import_einlesen),
     ("GET", r"/api/fragen/export", api_fragen_export),

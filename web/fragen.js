@@ -1,16 +1,17 @@
 'use strict';
-// Fragensammlung fuer Moodle-Tests und Papiertests (0.34.0, Stufe 1): Prüfungen → Fragensammlung (#pruefungen-fragen).
+// Fragensammlung fuer Moodle-Tests und Papiertests (0.34.0, berechnete Fragen 0.35.0): Prüfungen → Fragensammlung (#pruefungen-fragen).
 // Links Lernfelder mit Kategorien (wie in der Moodle-Fragensammlung), rechts die Aufgaben der gewaehlten Kategorie.
-// Eine Aufgabe = Ausgangstext (mit Bildern) + Teilaufgaben (Multiple Choice, Numerisch mit Einheiten, Freitext);
-// berechnete und andere Moodle-Fragen kommen ueber den Import und werden unveraendert wieder exportiert.
+// Eine Aufgabe = Ausgangstext (mit Bildern) + Teilaufgaben (Multiple Choice, Numerisch mit Einheiten, Berechnet, Freitext).
+// Berechnet: Variablen und Wertesaetze gelten fuer die ganze Aufgabe, die Rechnung ist mehrzeilig wie am Casio fx-991
+// (der Server rechnet live: /api/formel/rechnen). Andere Moodle-Fragetypen werden unveraendert wieder exportiert.
 // Texte bearbeitet ein kleiner Editor (contenteditable); der Server bereinigt das HTML beim Speichern.
 const Fragen = (() => {
   const el = L.el;
   const F = { daten: null, bg: null, kategorie: null, aufgaben: [] };
   let ort = null;
 
-  const TYP = { multichoice: 'Multiple Choice', numerisch: 'Numerisch', freitext: 'Freitext', berechnet: 'Berechnet', roh: 'aus Moodle' };
-  const NEU = ['multichoice', 'numerisch', 'freitext'];
+  const TYP = { multichoice: 'Multiple Choice', numerisch: 'Numerisch', berechnet: 'Berechnet', freitext: 'Freitext', roh: 'aus Moodle' };
+  const NEU = ['multichoice', 'numerisch', 'berechnet', 'freitext'];
   const VORSATZ = { p: 1e12, n: 1e9, 'µ': 1e6, m: 1e3, '': 1, k: 1e-3, M: 1e-6, G: 1e-9 };
   const GRUNDEINHEITEN = ['A', 'V', 'Ω', 'W', 'VA', 'var', 'Hz', 's', 'm', 'N', 'Nm', 'F', 'H', 'J', 'Wh', 'Pa', 'S', 'T'];
   const ZEICHEN = ['Ω', 'µ', 'π', 'Δ', 'φ', 'ω', 'α', 'β', 'η', 'ϑ', '°', '±', '·', '√', '≈', '≤', '≥', '→', '²', '³', '∞'];
@@ -151,7 +152,7 @@ const Fragen = (() => {
       klein ? null : knopf('Bild', 'Bild einfügen (auch mit Strg+V oder durch Hineinziehen)', () => { merkeAuswahl(); datei.click(); }),
       knopf('⌫ Format', 'Formatierung entfernen', () => befehl('removeFormat')), datei);
     const rahmen = el('div', { class: 'fr-editor' + (klein ? ' kompakt' : '') }, leiste, feld);
-    return { element: rahmen, feld, wert: () => feld.innerHTML.trim() };
+    return { element: rahmen, feld, wert: () => feld.innerHTML.trim(), einfuegen: t => befehl('insertText', t) };
   }
 
   // --- Sammlung ---
@@ -296,6 +297,8 @@ const Fragen = (() => {
       antworten: [0, 1, 2, 3].map(i => ({ text: '', anteil: i === 0 ? 100 : 0, feedback: '' })) };
     if (typ === 'numerisch') t.daten = { antworten: [{ wert: '', toleranz: v.toleranz, toleranzart: v.toleranzart, anteil: 100, feedback: '' }],
       einheiten: [], anzeige: 'auswahl', einheit_abzug: v.einheit_abzug, einheit_bewertung: 1, einheit_links: false };
+    if (typ === 'berechnet') t.daten = { zeilen: [{ name: 'Ergebnis', formel: '', einheit: '' }], toleranz: v.toleranz, toleranzart: v.toleranzart,
+      stellen: v.stellen, stellenart: v.stellenart, einheiten: [], anzeige: 'auswahl', einheit_abzug: v.einheit_abzug, einheit_bewertung: 1, einheit_links: false };
     if (typ === 'freitext') t.daten = { format: 'editor', pflicht: true, zeilen: 10, anhaenge: 0, bewertungshinweis: '', vorlage: '' };
     return t;
   }
@@ -346,7 +349,14 @@ const Fragen = (() => {
       el('option', { value: 'einzeln', text: 'Ausgangstext bei jeder Teilaufgabe' }));
     bauart.value = a.bauart === 'einzeln' ? 'einzeln' : '';
     const ausgang = editor(a.text, { platzhalter: 'Ausgangssituation, gilt für alle Teilaufgaben (mit Bild)' });
-    const teile = a.teile.map(t => teilEditor(t));
+    const R = rechenKontext(a);
+    const teile = a.teile.map(t => teilEditor(t, R));
+    R.teile = () => teile.map(t => t.rechner());
+    R.struktur = () => neuZeichnen();
+    const variablen = variablenFelder(R);
+    const ausgangHilfe = R.textHilfe(ausgang);
+    const ausgangWarnung = el('div', { class: 'banner', text: 'Variablen im Ausgangstext: Moodle setzt Werte nur in berechnete Fragen ein. Beim Export steht der Ausgangstext '
+      + 'deshalb bei jeder Teilaufgabe; in Teilaufgaben anderer Art bleibt {…} stehen.' });
     const teilOrt = el('div', { class: 'stapel', style: 'gap:12px' });
     const ausgangOrt = el('div', { class: 'stapel', style: 'gap:6px' });
     const mehrOrt = el('div');
@@ -356,7 +366,12 @@ const Fragen = (() => {
     const mehrteilig = () => mehr || teile.length !== 1 || ausgang.wert() !== '';
     const neuZeichnen = () => {
       const mt = mehrteilig();
+      const rechnen = teile.some(t => t.rechner());
       ausgangOrt.hidden = !mt;
+      variablen.element.hidden = !rechnen;
+      ausgangHilfe.hidden = !rechnen;
+      ausgangWarnung.hidden = !rechnen || !/\{[A-Za-z][A-Za-z0-9_]*\}/.test(ausgang.wert());
+      if (rechnen) R.aendern();
       L.setzen(teilOrt, teile.map((t, i) => {
         t.setzeKopf(mt ? String.fromCharCode(65 + i) : null, [
           i > 0 ? ['hoch_pfeil', 'Nach oben', () => { teile.splice(i - 1, 0, teile.splice(i, 1)[0]); neuZeichnen(); }] : null,
@@ -367,7 +382,7 @@ const Fragen = (() => {
       }));
       L.setzen(mehrOrt, el('div', { class: 'zeile' },
         el('button', { type: 'button', onclick: ev => L.menue(ev, mt ? 'Teilaufgabe' : 'Weitere Teilaufgabe (mehrteilige Aufgabe)',
-          NEU.map(typ => ['plus', TYP[typ], () => { teile.push(teilEditor(neuerTeil(typ))); mehr = true; neuZeichnen(); }])) },
+          NEU.map(typ => ['plus', TYP[typ], () => { teile.push(teilEditor(neuerTeil(typ), R)); mehr = true; neuZeichnen(); }])) },
         L.symbol('plus'), mt ? 'Teilaufgabe' : 'Teilaufgabe (mehrteilig)'),
         mt ? L.feld('Bauart in Moodle', bauart) : null, summe));
       punkteZeigen();
@@ -378,11 +393,12 @@ const Fragen = (() => {
       summe.textContent = teile.length > 1 ? 'zusammen ' + zahlText(s) + ' Punkte' : '';
     };
     teilOrt.addEventListener('input', punkteZeigen);
-    ausgangOrt.append(el('div', { class: 'fr-label', text: 'Ausgangstext (für alle Teilaufgaben)' }), ausgang.element);
+    ausgangOrt.append(el('div', { class: 'fr-label', text: 'Ausgangstext (für alle Teilaufgaben)' }), ausgang.element, ausgangHilfe, ausgangWarnung);
+    ausgang.feld.addEventListener('input', () => { ausgangWarnung.hidden = variablen.element.hidden || !/\{[A-Za-z][A-Za-z0-9_]*\}/.test(ausgang.wert()); });
     neuZeichnen();
     const inhalt = el('div', { class: 'stapel fr-bearbeiten', style: 'gap:14px' },
       el('div', { class: 'fr-zwei' }, L.feld('Name', name), L.feld('Kategorie', kat)),
-      ausgangOrt, teilOrt, mehrOrt,
+      ausgangOrt, variablen.element, teilOrt, mehrOrt,
       a.quelle === 'moodle' ? el('p', { class: 'leise klein', text: 'Aus Moodle eingelesen.' }) : null);
     return L.dialog({ titel: a.id ? 'Aufgabe bearbeiten' : 'Neue Aufgabe', breit: true, inhalt, fokus: !a.id,
       weitere: a.id ? [{ text: 'Löschen', klasse: 'warnen', speichern: async () => {
@@ -392,7 +408,7 @@ const Fragen = (() => {
       } }] : [],
       speichern: async () => {
         const daten = { name: name.value, kategorie_id: Number(kat.value), bauart: bauart.value,
-          text: mehrteilig() ? ausgang.wert() : '', teile: teile.map(t => t.wert()) };
+          text: mehrteilig() ? ausgang.wert() : '', teile: teile.map(t => t.wert()), rechnung: teile.some(t => t.rechner()) ? R.rechnung : null };
         const r = await L.api('POST', '/api/aufgabe' + (a.id ? '/' + a.id : ''), daten);
         L.meldung('Gespeichert.');
         return { id: r.id, kategorie_id: daten.kategorie_id };
@@ -400,25 +416,31 @@ const Fragen = (() => {
   }
 
   // Editor einer Teilaufgabe: { element, punkte, setzeKopf(buchstabe, menue), wert() }
-  function teilEditor(t) {
+  function teilEditor(t, R) {
     const typWahl = t.id ? null : el('select', {}, NEU.map(x => el('option', { value: x, text: TYP[x], selected: x === t.typ ? true : null })));
     const text = t.typ === 'roh' ? null : editor(t.text, { platzhalter: 'Fragetext' });
     const punkte = el('input', { type: 'text', inputmode: 'decimal', value: zahlText(t.punkte), class: 'fr-zahl', 'aria-label': 'Punkte' });
     const kopf = el('div', { class: 'fr-teil-kopf' });
     const fach = el('div', { class: 'stapel', style: 'gap:10px' });
-    let typDaten = typFelder(t);
+    let typDaten = typFelder(t, R);
+    const hilfeOrt = el('div');
+    const hilfe = () => L.setzen(hilfeOrt, typDaten.rechenDaten && text ? R.textHilfe(text) : null);
     L.setzen(fach, typDaten.element);
+    hilfe();
     if (typWahl) typWahl.addEventListener('change', () => {
       const neu = neuerTeil(typWahl.value);
       t.typ = neu.typ; t.daten = neu.daten; t.abzug = neu.abzug;
-      typDaten = typFelder(t);
+      typDaten = typFelder(t, R);
       L.setzen(fach, typDaten.element);
+      hilfe();
+      if (R.struktur) R.struktur();
     });
     const element = el('fieldset', { class: 'fr-teil' }, kopf,
       t.typ === 'roh' ? el('div', { class: 'banner' }, 'Fragetyp „' + (t.daten.moodle_typ || '?') + '“ aus Moodle: wird unverändert wieder exportiert. ',
-        'Bearbeiten lassen sich hier nur die Punkte.', ansicht(t.text)) : text.element, fach);
+        'Bearbeiten lassen sich hier nur die Punkte.', ansicht(t.text)) : text.element, hilfeOrt, fach);
     return {
       element, punkte,
+      rechner: () => (typDaten.rechenDaten ? typDaten : null),
       setzeKopf(buchstabe, menue) {
         L.setzen(kopf, buchstabe ? el('span', { class: 'fr-bu', text: buchstabe }) : null,
           typWahl ? L.feld('Fragetyp', typWahl) : el('span', { class: 'chip' + (t.typ === 'berechnet' ? ' blau' : ''), text: TYP[t.typ] }),
@@ -433,10 +455,11 @@ const Fragen = (() => {
     };
   }
 
-  function typFelder(t) {
+  function typFelder(t, R) {
     if (t.typ === 'multichoice') return mcFelder(t.daten);
     if (t.typ === 'numerisch') return numFelder(t.daten);
     if (t.typ === 'freitext') return freitextFelder(t.daten);
+    if (t.typ === 'berechnet' && t.daten.zeilen) return berechnetFelder(t.daten, R);
     if (t.typ === 'berechnet') return berechnetAnsicht(t.daten);
     return { element: null, wert: () => ({}) };
   }
@@ -500,16 +523,38 @@ const Fragen = (() => {
     const a0 = d.antworten[0] || { wert: '', toleranz: 1, toleranzart: 'relativ', anteil: 100 };
     const weitere = d.antworten.slice(1);
     const wert = el('input', { type: 'text', inputmode: 'decimal', value: zahlText(a0.wert), required: true, placeholder: 'z. B. 0,001067' });
-    const tol = el('input', { type: 'text', inputmode: 'decimal', value: zahlText(a0.toleranz), class: 'fr-zahl' });
-    const tolArt = el('select', {}, el('option', { value: 'relativ', text: '% relativ' }), el('option', { value: 'absolut', text: 'absolut' }));
-    tolArt.value = a0.toleranzart === 'relativ' ? 'relativ' : 'absolut';
+    const tol = toleranzFelder(a0.toleranz, a0.toleranzart);
+    const einh = einheitenFelder(d, () => { try { return zahl(wert.value, 'die Antwort'); } catch (e) { return null; } });
+    wert.addEventListener('change', einh.zeichnen);
+    return {
+      element: el('div', { class: 'stapel', style: 'gap:10px' },
+        el('div', { class: 'fr-drei' }, L.feld('Richtige Antwort (in der Grundeinheit)', wert), tol.feld, L.feld('Einheit', einh.anzeige)),
+        einh.element, tol.hinweis),
+      wert: () => Object.assign({ antworten: [{ wert: zahl(wert.value, 'die richtige Antwort'), toleranz: tol.wert().toleranz,
+        toleranzart: tol.wert().toleranzart, anteil: 100, feedback: a0.feedback || '' }].concat(weitere) }, einh.wert()),
+    };
+  }
+
+  function toleranzFelder(wert, art) {
+    const tol = el('input', { type: 'text', inputmode: 'decimal', value: zahlText(wert), class: 'fr-zahl', 'aria-label': 'Toleranz' });
+    const tolArt = el('select', { 'aria-label': 'Art der Toleranz' }, el('option', { value: 'relativ', text: '% relativ' }), el('option', { value: 'absolut', text: 'absolut' }));
+    tolArt.value = art === 'relativ' ? 'relativ' : 'absolut';
+    const hinweis = el('div', { class: 'banner', text: 'Toleranz 0: Nur der exakte Wert zählt. Bei gerundeten Ergebnissen besser eine kleine Toleranz (z. B. 1 %).' });
+    const pruefen = () => { hinweis.hidden = Number(String(tol.value).replace(',', '.')) !== 0; };
+    tol.addEventListener('input', pruefen);
+    pruefen();
+    return { feld: L.feld('Toleranz', el('span', { class: 'zeile' }, tol, tolArt), 'Moodle zählt Antworten in diesem Bereich als richtig.'),
+      hinweis, wert: () => ({ toleranz: zahl(tol.value || 0, 'die Toleranz'), toleranzart: tolArt.value }) };
+  }
+
+  // Einheiten (numerisch und berechnet): Grundeinheit + Vorsatzzeichen, Faktoren fuer Moodle, „richtig wäre“ zum Wert wertFn()
+  function einheitenFelder(d, wertFn) {
     let einheiten = (d.einheiten || []).map(e => Object.assign({}, e));
     const anzeige = el('select', {}, el('option', { value: 'auswahl', text: 'Auswahlmenü (Drop-down)' }),
       el('option', { value: 'eingabe', text: 'Eingabefeld' }), el('option', { value: 'keine', text: 'keine Einheit' }));
     anzeige.value = d.anzeige || 'auswahl';   // neue Fragen: Auswahlmenue; ohne Einheiten wird beim Speichern 'keine'
     const abzug = el('input', { type: 'text', inputmode: 'decimal', value: zahlText(Math.round((d.einheit_abzug ?? 0.1) * 1000) / 10), class: 'fr-zahl' });
     const einheitOrt = el('div', { class: 'stapel', style: 'gap:8px' });
-    const tabelle = el('div');
     const grund = () => (einheiten[0] || {}).name || '';
     const vorsatzVon = name => { const g = grund(); return g && name.endsWith(g) ? name.slice(0, name.length - g.length) : null; };
     const ausVorsaetzen = (g, vs) => {
@@ -523,8 +568,7 @@ const Fragen = (() => {
       const aktiv = einheiten.map(e => vorsatzVon(e.name)).filter(v => v !== null);
       const grundEingabe = el('input', { type: 'text', value: g, class: 'fr-einheit', 'aria-label': 'Grundeinheit', placeholder: 'z. B. A',
         onchange: ev => ausVorsaetzen(ev.target.value.trim(), aktiv) });
-      let w;
-      try { w = zahl(wert.value, 'die Antwort'); } catch (e) { w = null; }
+      const w = wertFn();
       L.setzen(einheitOrt, anzeige.value === 'keine' ? null : [
         el('div', { class: 'zeile' }, el('span', { class: 'fr-label', text: 'Grundeinheit' }), grundEingabe,
           GRUNDEINHEITEN.map(x => el('button', { type: 'button', class: 'chip' + (x === g ? ' blau' : ''),
@@ -540,7 +584,7 @@ const Fragen = (() => {
           el('td', {}, el('input', { type: 'text', value: e.name, class: 'fr-einheit', 'aria-label': 'Einheit', onchange: ev => { e.name = ev.target.value.trim(); zeichnen(); } })),
           el('td', {}, el('input', { type: 'text', inputmode: 'decimal', value: zahlText(e.faktor), class: 'fr-faktor', readonly: i === 0 ? true : null,
             'aria-label': 'Faktor', onchange: ev => { try { e.faktor = zahl(ev.target.value, 'den Faktor'); } catch (f) { L.meldung(f.message, true); } zeichnen(); } })),
-          el('td', { class: 'leise', text: w === null ? '' : zahlText(w * e.faktor) + ' ' + e.name }),
+          el('td', { class: 'leise', text: w === null || w === undefined ? '' : zahlText(w * e.faktor) + ' ' + e.name }),
           el('td', {}, i ? el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Einheit entfernen', onclick: () => { einheiten.splice(i, 1); zeichnen(); } },
             L.symbol('muell')) : null))))) : null,
         einheiten.length ? el('div', { class: 'zeile' }, el('button', { type: 'button', onclick: () => { einheiten.push({ name: '', faktor: 1 }); zeichnen(); } },
@@ -551,22 +595,14 @@ const Fragen = (() => {
       ]);
     };
     anzeige.addEventListener('change', zeichnen);
-    wert.addEventListener('change', zeichnen);
     zeichnen();
     return {
-      element: el('div', { class: 'stapel', style: 'gap:10px' },
-        el('div', { class: 'fr-drei' }, L.feld('Richtige Antwort (in der Grundeinheit)', wert),
-          L.feld('Toleranz', el('span', { class: 'zeile' }, tol, tolArt), 'Moodle zählt Antworten in diesem Bereich als richtig.'),
-          L.feld('Einheit', anzeige)),
-        tabelle, einheitOrt,
-        Number(String(tol.value).replace(',', '.')) === 0 ? el('div', { class: 'banner', text: 'Toleranz 0: Nur der exakte Wert zählt. Bei gerundeten Ergebnissen besser eine kleine Toleranz (z. B. 1 %).' }) : null),
+      anzeige, element: einheitOrt, zeichnen, grund,
       wert: () => {
         const anz = anzeige.value;
         const liste = anz === 'keine' ? [] : einheiten.filter(e => e.name);
-        return { antworten: [{ wert: zahl(wert.value, 'die richtige Antwort'), toleranz: zahl(tol.value || 0, 'die Toleranz'), toleranzart: tolArt.value,
-          anteil: 100, feedback: a0.feedback || '' }].concat(weitere),
-        einheiten: liste, anzeige: liste.length ? anz : 'keine', einheit_abzug: zahl(abzug.value || 0, 'den Abzug') / 100,
-        einheit_bewertung: d.einheit_bewertung || 1, einheit_links: !!d.einheit_links };
+        return { einheiten: liste, anzeige: liste.length ? anz : 'keine', einheit_abzug: zahl(abzug.value || 0, 'den Abzug') / 100,
+          einheit_bewertung: d.einheit_bewertung || 1, einheit_links: !!d.einheit_links };
       },
     };
   }
@@ -583,7 +619,7 @@ const Fragen = (() => {
     };
   }
 
-  // Berechnete Fragen: in Stufe 1 nur ansehen (Formel-Editor mit Variablen folgt), Text und Punkte bleiben aenderbar
+  // Berechnete Fragen aus Moodle, die sich nicht in eine Rechnung uebersetzen liessen: nur ansehen, Text und Punkte aenderbar
   function berechnetAnsicht(d) {
     const tol = a => a.toleranzart === 1 ? zahlText(a.toleranz * 100) + ' % relativ' : zahlText(a.toleranz) + (a.toleranzart === 2 ? ' absolut' : ' geometrisch');
     const rund = a => a.stellen + (a.format === 2 ? ' signifikante Stellen' : ' Nachkommastellen');
@@ -597,8 +633,289 @@ const Fragen = (() => {
             el('td', { class: 'leise', text: v.werte.slice(0, 4).map(zahlText).join(' · ') }))))),
         d.einheiten && d.einheiten.length ? el('div', { class: 'leise klein', text: 'Einheiten: ' + d.einheiten.map(e => e.name).join(' · ') +
           (d.anzeige === 'auswahl' ? ' (Auswahlmenü)' : '') }) : null,
-        el('div', { class: 'banner', text: 'Formel und Variablen bearbeiten kommt mit dem Formel-Editor (Stufe 2). Beim Export bleibt alles wie aus Moodle.' })),
+        el('div', { class: 'banner', text: 'Diese Frage ließ sich nicht in eine Rechnung übersetzen (z. B. mehrere Antworten oder Funktionen, die der Formel-Editor nicht kennt). '
+          + 'Text und Punkte sind änderbar, beim Export bleibt die Formel wie aus Moodle.' })),
       wert: () => ({}),
+    };
+  }
+
+  // --- Berechnete Fragen (0.35.0): Variablen der Aufgabe, mehrzeilige Rechnung wie am Casio fx-991, Probe ---
+
+  // Gemeinsamer Zustand aller berechneten Teile einer Aufgabe: Variablen, Wertesaetze, Winkel, Live-Rechnung beim Server
+  function rechenKontext(a) {
+    const v = F.daten.vorgaben;
+    const roh = a.rechnung && a.rechnung.variablen ? a.rechnung : { variablen: [], saetze: [], winkel: v.winkel || 'grad' };
+    const R = { rechnung: JSON.parse(JSON.stringify(roh)), satz: 0, ergebnis: null, hoerer: [], teile: () => [] };
+    R.rechnung.saetze = R.rechnung.saetze || [];
+    let uhr = null, nr = 0;
+    R.aendern = () => { clearTimeout(uhr); uhr = setTimeout(R.rechnen, 250); };
+    R.rechnen = async () => {
+      const teile = R.teile();
+      if (!teile.some(Boolean)) return;
+      const meine = ++nr;
+      try {
+        const res = await L.api('POST', '/api/formel/rechnen', { rechnung: R.rechnung, satz: R.satz, teile: teile.map(t => t ? t.rechenDaten() : null) });
+        if (meine !== nr) return;
+        R.ergebnis = res;
+        res.teile.forEach((x, i) => { if (teile[i] && x) teile[i].zeigen(x); });
+        R.hoerer.forEach(f => f(res));
+      } catch (e) { /* naechste Eingabe versucht es wieder */ }
+    };
+    R.namen = () => R.rechnung.variablen.map(x => x.name).filter(Boolean);
+    R.zeilenNamen = () => R.teile().filter(Boolean).flatMap(t => t.rechenDaten().zeilen.map(z => z.name)).filter(Boolean);
+    const zufall = x => { const f = 10 ** (x.stellen || 0); return Math.round((x.von + Math.random() * (x.bis - x.von)) * f) / f; };
+    R.fuellen = name => {
+      const x = R.rechnung.variablen.find(y => y.name === name);
+      if (!x) return;
+      if (!R.rechnung.saetze.length) R.rechnung.saetze = Array.from({ length: v.wertesaetze || 20 }, () => ({}));
+      R.rechnung.saetze.forEach(s => { s[name] = zufall(x); });
+    };
+    R.wuerfeln = anzahl => {
+      R.rechnung.saetze = Array.from({ length: anzahl }, () => ({}));
+      R.rechnung.variablen.forEach(x => R.rechnung.saetze.forEach(s => { s[x.name] = zufall(x); }));
+      R.satz = 0;
+    };
+    R.wertText = name => {
+      const x = R.rechnung.variablen.find(y => y.name === name);
+      const s = R.rechnung.saetze[R.satz];
+      if (!x || !s || s[name] === undefined) return null;
+      return Number(s[name]).toFixed(x.stellen || 0).replace('.', ',');
+    };
+    // Knoepfe "{ur}" unter einem Texteditor und Vorschau des Textes mit den Werten des gewaehlten Satzes
+    R.textHilfe = ed => {
+      const knoepfe = el('div', { class: 'zeile fm-chips' });
+      const probe = el('div', { class: 'fm-textprobe' });
+      const zeichnen = () => {
+        const namen = R.namen();
+        L.setzen(knoepfe, namen.length ? [el('span', { class: 'leise klein', text: 'Variable in den Text:' }),
+          namen.map(n => el('button', { type: 'button', class: 'chip', onmousedown: ev => ev.preventDefault(), onclick: () => ed.einfuegen('{' + n + '}') }, '{' + n + '}'))] : null);
+        const t = ed.wert();
+        const mit = /\{[A-Za-z][A-Za-z0-9_]*\}/.test(t);
+        probe.hidden = !mit || !R.rechnung.saetze.length;
+        if (!probe.hidden) L.setzen(probe, el('span', { class: 'leise klein', text: 'Mit Wertesatz ' + (R.satz + 1) + ': ' }),
+          html(el('span'), t.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (m, n) => { const w = R.wertText(n); return w === null ? m : '<b>' + w + '</b>'; })));
+      };
+      ed.feld.addEventListener('input', () => { clearTimeout(ed.uhr); ed.uhr = setTimeout(zeichnen, 400); });
+      R.hoerer.push(zeichnen);
+      zeichnen();
+      return el('div', { class: 'stapel', style: 'gap:4px' }, knoepfe, probe);
+    };
+    return R;
+  }
+
+  // Variablen-Tabelle, Winkel, Wertesaetze (Anzahl, neu wuerfeln, Satz fuer die Anzeige, bearbeiten)
+  function variablenFelder(R) {
+    const ort = el('fieldset', { class: 'fr-teil fm-variablen' });
+    const unbekanntOrt = el('div', { class: 'zeile' });
+    let offen = false;
+    const neueVariable = name => {
+      const frei = name || 'abcdefghkmnpqrstuvwxyz'.split('').find(c => !R.namen().includes(c)) || 'x' + (R.rechnung.variablen.length + 1);
+      R.rechnung.variablen.push({ name: frei, von: 1, bis: 10, stellen: 1 });
+      R.fuellen(frei);
+      zeichnen(); R.aendern();
+    };
+    const unbekanntZeichnen = () => {
+      const u = R.ergebnis ? [...new Set(R.ergebnis.teile.filter(Boolean).flatMap(t => t.unbekannt))].filter(n => !R.namen().includes(n)) : [];
+      L.setzen(unbekanntOrt, el('button', { type: 'button', onclick: () => neueVariable() }, L.symbol('plus'), 'Variable'),
+        u.map(n => el('button', { type: 'button', class: 'chip blau', title: 'In der Rechnung benutzt, aber noch keine Variable',
+          onclick: () => neueVariable(n) }, '+ ' + n + ' anlegen')));
+    };
+    R.hoerer.push(unbekanntZeichnen);
+    const zahlFeld = (wert, titel, setzen) => el('input', { type: 'text', inputmode: 'decimal', value: zahlText(wert), class: 'fr-zahl', 'aria-label': titel,
+      onchange: ev => { try { setzen(zahl(ev.target.value, titel)); } catch (f) { L.meldung(f.message, true); ev.target.value = zahlText(wert); } } });
+    const zeichnen = () => {
+      const r = R.rechnung;
+      const winkel = el('div', { class: 'segment', role: 'group', 'aria-label': 'Winkel' }, [['grad', 'DEG (Grad)'], ['bogen', 'RAD']].map(([w, t]) =>
+        el('button', { type: 'button', class: r.winkel === w ? 'an' : null, onclick: () => { r.winkel = w; zeichnen(); R.aendern(); } }, t)));
+      const anzahl = el('input', { type: 'number', min: 1, max: 100, value: r.saetze.length || F.daten.vorgaben.wertesaetze || 20, class: 'fr-zahl', 'aria-label': 'Anzahl Wertesätze' });
+      const satzWahl = el('select', { 'aria-label': 'Wertesatz für die Anzeige', onchange: ev => { R.satz = Number(ev.target.value); R.rechnen(); } },
+        r.saetze.map((s, i) => el('option', { value: i, selected: i === R.satz ? true : null, text: 'Satz ' + (i + 1) })));
+      L.setzen(ort, el('legend', { class: 'fm-legende' }, 'Variablen'),
+        el('div', { class: 'zeile' }, el('span', { class: 'leise klein', text: 'Gelten für alle berechneten Teilaufgaben. Im Text als {name}, in der Rechnung einfach als name.' }),
+          el('span', { class: 'rechts zeile' }, el('span', { class: 'fr-label', text: 'Winkel' }), winkel)),
+        r.variablen.length ? el('div', { class: 'fm-rahmen' }, el('table', { class: 'fr-tab fm-vartab' },
+          el('thead', {}, el('tr', {}, ['Variable', 'von', 'bis', 'Nachkommastellen', 'Werte', ''].map(x => el('th', { text: x })))),
+          el('tbody', {}, r.variablen.map((x, i) => el('tr', {},
+            el('td', {}, el('input', { type: 'text', value: x.name, class: 'fr-einheit fm-varname', 'aria-label': 'Name der Variable', spellcheck: 'false',
+              onchange: ev => {
+                const neu = ev.target.value.trim().replace(/[{}]/g, '');
+                if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(neu)) { L.meldung('Variablen wie in Moodle: Buchstaben, Ziffern und _, zuerst ein Buchstabe.', true); ev.target.value = x.name; return; }
+                if (R.namen().includes(neu) && neu !== x.name) { L.meldung('Diese Variable gibt es schon.', true); ev.target.value = x.name; return; }
+                r.saetze.forEach(s => { s[neu] = s[x.name]; if (neu !== x.name) delete s[x.name]; });
+                x.name = neu; zeichnen(); R.aendern();
+              } })),
+            el('td', {}, zahlFeld(x.von, 'von', w => { x.von = w; R.fuellen(x.name); zeichnen(); R.aendern(); })),
+            el('td', {}, zahlFeld(x.bis, 'bis', w => { x.bis = w; R.fuellen(x.name); zeichnen(); R.aendern(); })),
+            el('td', {}, el('input', { type: 'number', min: 0, max: 10, value: x.stellen, class: 'fr-zahl', 'aria-label': 'Nachkommastellen',
+              onchange: ev => { x.stellen = Math.max(0, Math.min(10, Number(ev.target.value) || 0)); R.fuellen(x.name); zeichnen(); R.aendern(); } })),
+            el('td', { class: 'leise klein', text: r.saetze.slice(0, 4).map(s => zahlText(s[x.name])).join(' · ') + (r.saetze.length > 4 ? ' …' : '') }),
+            el('td', {}, el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Variable entfernen', onclick: () => {
+              r.variablen.splice(i, 1); r.saetze.forEach(s => delete s[x.name]); zeichnen(); R.aendern();
+            } }, L.symbol('muell')))))))) : el('p', { class: 'leise klein', text: 'Noch keine Variable. Lege z. B. ur von 1 bis 10 mit 1 Nachkommastelle an; Moodle zieht für jede Person einen Wertesatz.' }),
+        unbekanntOrt,
+        r.variablen.length ? el('div', { class: 'zeile' }, el('span', { class: 'fr-label', text: 'Wertesätze' }), anzahl,
+          el('button', { type: 'button', onclick: () => {
+            const n = Math.max(1, Math.min(100, Number(anzahl.value) || 20));
+            if (r.saetze.length && !confirm('Alle ' + r.saetze.length + ' Wertesätze neu würfeln?')) return;
+            R.wuerfeln(n); zeichnen(); R.aendern();
+          } }, '🎲 Neu würfeln'),
+          el('span', { class: 'fr-label', text: 'Anzeige mit' }), satzWahl,
+          el('button', { type: 'button', class: 'fr-mini-text', onclick: () => { offen = !offen; zeichnen(); } }, offen ? 'Wertesätze ausblenden' : 'Wertesätze bearbeiten')) : null,
+        offen && r.variablen.length ? el('div', { class: 'fm-saetze' }, el('table', { class: 'fr-tab' },
+          el('thead', {}, el('tr', {}, el('th', { text: 'Satz' }), r.variablen.map(x => el('th', { text: x.name })))),
+          el('tbody', {}, r.saetze.map((s, k) => el('tr', { class: k === R.satz ? 'aktiv' : null }, el('td', { text: String(k + 1) }),
+            r.variablen.map(x => el('td', {}, zahlFeld(s[x.name], x.name + ' in Satz ' + (k + 1), w => { s[x.name] = w; R.aendern(); })))))))) : null);
+      unbekanntZeichnen();
+    };
+    zeichnen();
+    R.hoerer.push(() => { if (ort.querySelector('select[aria-label="Wertesatz für die Anzeige"]')?.options.length !== R.rechnung.saetze.length) zeichnen(); });
+    return { element: ort, zeichnen };
+  }
+
+  // Tastenfeld wie am Taschenrechner: fuegt in das zuletzt benutzte Formelfeld ein
+  function tastenfeld(ziel, namen) {
+    const ort = el('div', { class: 'fm-tasten', role: 'group', 'aria-label': 'Tastenfeld' });
+    const tun = (aktion) => {
+      const f = ziel();
+      if (!f) return;
+      f.focus();
+      const a = f.selectionStart ?? f.value.length, b = f.selectionEnd ?? a;
+      if (aktion === '⌫') { if (a !== b) f.setRangeText('', a, b, 'end'); else if (a > 0) f.setRangeText('', a - 1, a, 'end'); }
+      else if (aktion === '←') f.setSelectionRange(Math.max(0, a - 1), Math.max(0, a - 1));
+      else if (aktion === '→') f.setSelectionRange(Math.min(f.value.length, b + 1), Math.min(f.value.length, b + 1));
+      else f.setRangeText(aktion, a, b, 'end');
+      f.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const taste = (text, einfuegen, klasse, titel) => el('button', { type: 'button', class: 'fm-taste ' + (klasse || ''), title: titel || null,
+      onmousedown: ev => ev.preventDefault(), onclick: () => tun(einfuegen ?? text) }, text);
+    const zeichnen = () => L.setzen(ort,
+      el('div', { class: 'fm-tasten-namen' }, namen().map(n => taste(n, n, 'name'))),
+      el('div', { class: 'fm-tasten-raster' },
+        taste('a/b', '/', 'fkt', 'Bruch (geteilt)'), taste('√', '√(', 'fkt', 'Wurzel'), taste('x²', '²', 'fkt'), taste('xʸ', '^', 'fkt', 'hoch'),
+        taste('7'), taste('8'), taste('9'), taste('⌫', '⌫', 'loeschen', 'Zeichen löschen'),
+        taste('sin', 'sin(', 'fkt'), taste('cos', 'cos(', 'fkt'), taste('tan', 'tan(', 'fkt'), taste('π', 'π', 'fkt'),
+        taste('4'), taste('5'), taste('6'), taste('÷', '/', 'op'),
+        taste('sin⁻¹', 'sin⁻¹(', 'fkt'), taste('cos⁻¹', 'cos⁻¹(', 'fkt'), taste('tan⁻¹', 'tan⁻¹(', 'fkt'), taste('×10ˣ', '·10^', 'fkt', 'mal Zehnerpotenz'),
+        taste('1'), taste('2'), taste('3'), taste('×', '·', 'op'),
+        taste('ln', 'ln(', 'fkt'), taste('log', 'log(', 'fkt'), taste('(', '(', 'fkt'), taste(')', ')', 'fkt'),
+        taste('0'), taste(','), taste('−', '−', 'op'), taste('+', '+', 'op'),
+        taste('←', '←', 'fkt', 'Cursor nach links'), taste('→', '→', 'fkt', 'Cursor nach rechts')));
+    zeichnen();
+    return { element: ort, zeichnen };
+  }
+
+  function berechnetFelder(d, R) {
+    const zeilen = (d.zeilen && d.zeilen.length ? d.zeilen : [{ name: 'Ergebnis', formel: '', einheit: '' }]).map(z => Object.assign({}, z));
+    const zeilenOrt = el('div', { class: 'fm-zeilen' });
+    let ausgaben = [], felder = [], fokus = null, letzte = null, probeAlle = false;
+    const stellen = el('input', { type: 'number', min: 0, max: 10, value: d.stellen ?? 4, class: 'fr-zahl', 'aria-label': 'Stellen' });
+    const stellenArt = el('select', { 'aria-label': 'Art der Rundung' }, el('option', { value: 'signifikant', text: 'signifikante Stellen' }),
+      el('option', { value: 'nachkomma', text: 'Nachkommastellen' }));
+    stellenArt.value = d.stellenart === 'nachkomma' ? 'nachkomma' : 'signifikant';
+    [stellen, stellenArt].forEach(x => x.addEventListener('change', R.aendern));
+    const tol = toleranzFelder(d.toleranz ?? 1, d.toleranzart || 'relativ');
+    const ergebnisWert = () => { const z = letzte && letzte.zeilen[letzte.zeilen.length - 1]; return z && z.wert !== undefined ? z.wert : null; };
+    const einh = einheitenFelder(d, ergebnisWert);
+    const moodleOrt = el('div', { class: 'fm-moodle' });
+    const probeOrt = el('div', { class: 'stapel', style: 'gap:6px' });
+    let tastenAn = gemerkt('tasten') === null ? matchMedia('(pointer: coarse)').matches : gemerkt('tasten') === '1';
+    const tasten = tastenfeld(() => fokus || felder[felder.length - 1], () => [...new Set(R.namen().concat(R.zeilenNamen()))]);
+    const tastenKnopf = el('button', { type: 'button', class: 'fr-mini-text', 'aria-pressed': tastenAn ? 'true' : 'false' }, 'Tastenfeld');
+    tastenKnopf.addEventListener('click', () => { tastenAn = !tastenAn; merken('tasten', tastenAn ? '1' : '0'); tastenKnopf.setAttribute('aria-pressed', tastenAn ? 'true' : 'false'); tasten.element.hidden = !tastenAn; });
+    tasten.element.hidden = !tastenAn;
+    const freierName = () => { let k = 1; const n = R.zeilenNamen(); while (n.includes('Z' + k)) k++; return 'Z' + k; };
+
+    const ausgabeFuellen = i => {
+      const o = ausgaben[i], z = zeilen[i], e = letzte && letzte.zeilen[i];
+      if (!o) return;
+      const ergebnis = i === zeilen.length - 1;
+      if (!z.formel.trim()) return L.setzen(o, el('span', { class: 'leise klein', text: ergebnis ? 'Rechnung für das Ergebnis, z. B. U_LSB/0,1' : '' }));
+      if (!e) return;
+      L.setzen(o, e.html ? html(el('span', { class: 'fm-heft' }), e.html) : null,
+        e.fehler ? el('span', { class: 'fm-fehler', text: e.fehler })
+          : el('span', { class: 'fm-wert' }, ' = ', el('b', { text: e.text || '' }), z.einheit ? ' ' + z.einheit : '',
+            ergebnis && letzte.probe[R.satz] && letzte.probe[R.satz].gerundet ? el('span', { class: 'leise' }, ' ≈ ' + letzte.probe[R.satz].gerundet + (z.einheit ? ' ' + z.einheit : '')) : null));
+    };
+
+    const zeichnen = () => {
+      ausgaben = []; felder = [];
+      L.setzen(zeilenOrt, zeilen.map((z, i) => {
+        const ergebnis = i === zeilen.length - 1;
+        const name = el('input', { type: 'text', value: z.name, class: 'fm-name-ein', 'aria-label': 'Name der Zeile ' + (i + 1), spellcheck: 'false', autocomplete: 'off',
+          oninput: ev => { z.name = ev.target.value.trim(); R.aendern(); } });
+        const formel = el('input', { type: 'text', value: z.formel, class: 'fm-ein', 'aria-label': 'Rechnung Zeile ' + (i + 1), spellcheck: 'false',
+          autocomplete: 'off', autocapitalize: 'off', placeholder: i === 0 ? 'z. B. ur/(2^n − 1)' : '',
+          oninput: ev => { z.formel = ev.target.value; R.aendern(); },
+          onfocus: ev => { fokus = ev.target; tasten.zeichnen(); },
+          onkeydown: ev => {
+            if (ev.key !== 'Enter') return;
+            ev.preventDefault();
+            if (i < zeilen.length - 1) felder[i + 1].focus();
+            else { zeilen.push({ name: freierName(), formel: '', einheit: '' }); zeichnen(); R.aendern(); felder[felder.length - 1].focus(); }
+          } });
+        felder.push(formel);
+        const einheit = el('input', { type: 'text', value: z.einheit || '', class: 'fm-einheit-ein', 'aria-label': 'Einheit Zeile ' + (i + 1), placeholder: 'Einheit',
+          oninput: ev => { z.einheit = ev.target.value.trim(); ausgabeFuellen(i); } });
+        const menue = [
+          i > 0 ? ['hoch_pfeil', 'Nach oben', () => { zeilen.splice(i - 1, 0, zeilen.splice(i, 1)[0]); zeichnen(); R.aendern(); }] : null,
+          i < zeilen.length - 1 ? ['runter_pfeil', 'Nach unten', () => { zeilen.splice(i + 1, 0, zeilen.splice(i, 1)[0]); zeichnen(); R.aendern(); }] : null,
+          zeilen.length > 1 ? ['muell', 'Zeile entfernen', () => { zeilen.splice(i, 1); zeichnen(); R.aendern(); }, 'warnen'] : null,
+        ];
+        const aus = el('div', { class: 'fm-ausgabe' });
+        ausgaben.push(aus);
+        return el('div', { class: 'fm-zeile' + (ergebnis ? ' ergebnis' : '') },
+          el('div', { class: 'fm-eingabe' }, el('span', { class: 'fm-nr', text: ergebnis ? 'Erg.' : String(i + 1), title: ergebnis ? 'Die letzte Zeile ist das Ergebnis' : null }),
+            name, el('span', { class: 'fm-gleich', text: '=' }), formel, einheit,
+            menue.some(Boolean) ? el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Zeile verschieben oder entfernen', onclick: ev => L.menue(ev, 'Zeile', menue) }, L.symbol('mehr')) : el('span', { class: 'fr-mini-platz' })),
+          aus);
+      }));
+      zeilen.forEach((z, i) => ausgabeFuellen(i));
+    };
+
+    const probeZeichnen = () => {
+      if (!letzte || !letzte.probe.length) return L.setzen(probeOrt, letzte && letzte.ohne_variable ? el('div', { class: 'banner warnung', text: 'Das Ergebnis hängt von keiner Variable ab.' }) : null);
+      const namen = R.namen(), g = einh.grund();
+      const zeigen = probeAlle ? letzte.probe : letzte.probe.slice(0, 5);
+      L.setzen(probeOrt,
+        letzte.ohne_variable ? el('div', { class: 'banner warnung', text: 'Das Ergebnis hängt von keiner Variable ab. Dafür bitte eine numerische Frage nehmen.' }) : null,
+        el('div', { class: 'zeile' }, el('span', { class: 'fr-label', text: 'Probe' }),
+          letzte.fehler_saetze ? el('span', { class: 'fm-fehler', text: '✕ ' + letzte.fehler_saetze + ' von ' + letzte.probe.length + ' Wertesätzen ergeben einen Fehler – Bereiche der Variablen ändern oder neu würfeln.' })
+            : el('span', { class: 'fm-ok', text: '✓ alle ' + letzte.probe.length + ' Wertesätze rechnen ohne Fehler' })),
+        el('table', { class: 'fr-tab fm-probe' },
+          el('thead', {}, el('tr', {}, el('th', { text: 'Satz' }), namen.map(n => el('th', { text: n })), el('th', { text: 'Ergebnis' }),
+            el('th', { text: 'gerundet (' + stellen.value + ' ' + (stellenArt.value === 'signifikant' ? 'sign. Stellen' : 'Nachkommast.') + ')' }))),
+          el('tbody', {}, zeigen.map((p, k) => el('tr', { class: k === R.satz ? 'aktiv' : null }, el('td', { text: String(k + 1) }),
+            namen.map(n => el('td', { text: zahlText((R.rechnung.saetze[k] || {})[n]) })),
+            p.fehler ? el('td', { class: 'warn', colspan: 2, text: p.fehler }) : [el('td', { text: p.text }), el('td', {}, el('b', { text: p.gerundet + (g ? ' ' + g : '') }))])))),
+        letzte.probe.length > 5 ? el('button', { type: 'button', class: 'fr-mini-text', onclick: () => { probeAlle = !probeAlle; probeZeichnen(); } },
+          probeAlle ? 'Nur die ersten 5' : 'Alle ' + letzte.probe.length + ' Wertesätze zeigen') : null);
+    };
+
+    zeichnen();
+    return {
+      element: el('div', { class: 'stapel', style: 'gap:10px' },
+        el('div', { class: 'zeile' }, el('span', { class: 'fr-label', text: 'Rechnung' }),
+          el('span', { class: 'leise klein', text: 'Eine Zeile je Zwischenergebnis, spätere Zeilen benutzen frühere Namen. ↵ = nächste Zeile.' }),
+          el('span', { class: 'rechts' }, tastenKnopf)),
+        zeilenOrt,
+        el('div', { class: 'zeile' }, el('button', { type: 'button', onclick: () => {
+          zeilen.splice(zeilen.length - 1, 0, { name: freierName(), formel: '', einheit: '' }); zeichnen(); R.aendern(); felder[zeilen.length - 2].focus();
+        } }, L.symbol('plus'), 'Zwischenergebnis')),
+        tasten.element, moodleOrt,
+        el('div', { class: 'fr-drei' },
+          L.feld('Ergebnis runden auf', el('span', { class: 'zeile' }, stellen, stellenArt), 'Bewertung und Anzeige in Moodle, Lösung im Papiertest.'),
+          tol.feld, L.feld('Einheit', einh.anzeige)),
+        einh.element, tol.hinweis, probeOrt),
+      rechenDaten: () => ({ zeilen: zeilen.map(z => ({ name: z.name, formel: z.formel })), stellen: Number(stellen.value) || 0, stellenart: stellenArt.value }),
+      zeigen(res) {
+        letzte = res;
+        zeilen.forEach((z, i) => ausgabeFuellen(i));
+        L.setzen(moodleOrt, res.moodle ? [el('span', { class: 'leise klein', text: 'Für Moodle: ' }), el('code', { class: 'fr-formel', text: res.moodle })] : null);
+        probeZeichnen();
+        if (!einh.element.contains(document.activeElement)) einh.zeichnen();
+      },
+      wert: () => Object.assign({ zeilen: zeilen.map(z => ({ name: z.name, formel: z.formel, einheit: z.einheit || '' })),
+        stellen: Number(stellen.value), stellenart: stellenArt.value }, tol.wert(), einh.wert()),
     };
   }
 
@@ -612,6 +929,9 @@ const Fragen = (() => {
     const stellen = el('input', { type: 'number', min: 1, max: 10, value: v.stellen, class: 'fr-zahl' });
     const stellenArt = el('select', {}, el('option', { value: 'signifikant', text: 'signifikante Stellen' }), el('option', { value: 'nachkomma', text: 'Nachkommastellen' }));
     stellenArt.value = v.stellenart;
+    const saetze = el('input', { type: 'number', min: 1, max: 100, value: v.wertesaetze || 20, class: 'fr-zahl' });
+    const winkel = el('select', {}, el('option', { value: 'grad', text: 'Grad (DEG)' }), el('option', { value: 'bogen', text: 'Bogenmaß (RAD)' }));
+    winkel.value = v.winkel || 'grad';
     const eAbzug = el('input', { type: 'text', inputmode: 'decimal', value: zahlText(Math.round(v.einheit_abzug * 1000) / 10), class: 'fr-zahl' });
     const abzug = el('input', { type: 'text', inputmode: 'decimal', value: zahlText(Math.round(v.abzug * 1000) / 10), class: 'fr-zahl' });
     const vs = JSON.parse(JSON.stringify(v.vorsaetze || {}));
@@ -628,11 +948,12 @@ const Fragen = (() => {
         el('p', { class: 'leise klein', text: 'Gelten für deine neuen Fragen und lassen sich in jeder Frage ändern.' }),
         el('div', { class: 'fr-zwei' },
           L.feld('Toleranz numerischer Antworten', el('span', { class: 'zeile' }, tol, tolArt)),
-          L.feld('Rundung berechneter Ergebnisse', el('span', { class: 'zeile' }, stellen, stellenArt), 'Für den Formel-Editor (Stufe 2) und den Papiertest.'),
+          L.feld('Rundung berechneter Ergebnisse', el('span', { class: 'zeile' }, stellen, stellenArt), 'Für berechnete Fragen und den Papiertest.'),
+          L.feld('Wertesätze je berechneter Aufgabe', saetze, 'Moodle zieht für jede Person einen davon.'), L.feld('Winkel bei sin, cos, tan', winkel),
           L.feld('Abzug bei falscher Einheit (%)', eAbzug), L.feld('Abzug je weiterem Versuch (%)', abzug, 'Moodle „Abzug für jeden falschen Versuch“.')),
         el('div', { class: 'fr-label', text: 'Vorsatzzeichen im Auswahlmenü je Grundeinheit' }), vsOrt),
       speichern: () => L.api('POST', '/api/fragen/vorgaben', { toleranz: tol.value, toleranzart: tolArt.value, stellen: stellen.value,
-        stellenart: stellenArt.value, einheit_abzug: zahl(eAbzug.value, 'den Abzug') / 100, abzug: zahl(abzug.value, 'den Abzug') / 100, vorsaetze: vs }) });
+        stellenart: stellenArt.value, wertesaetze: saetze.value, winkel: winkel.value, einheit_abzug: zahl(eAbzug.value, 'den Abzug') / 100, abzug: zahl(abzug.value, 'den Abzug') / 100, vorsaetze: vs }) });
     if (r) { F.daten.vorgaben = r.vorgaben; L.meldung('Standardwerte gespeichert.'); }
   }
 
