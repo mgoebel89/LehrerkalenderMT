@@ -612,6 +612,11 @@ const Fragen = (() => {
     zeichnen();
     return {
       anzeige, element: einheitOrt, zeichnen, grund,
+      // Einheit aus der Rechnung uebernehmen, solange noch keine Einheiten eingetragen sind (mit den Standard-Vorsaetzen)
+      vorschlagen: g => {
+        if (!g || einheiten.some(e => e.name) || anzeige.value === 'keine') return;
+        ausVorsaetzen(g, (F.daten.vorgaben.vorsaetze || {})[g] || ['']);
+      },
       wert: () => {
         const anz = anzeige.value;
         const liste = anz === 'keine' ? [] : einheiten.filter(e => e.name);
@@ -869,7 +874,8 @@ const Fragen = (() => {
           } });
         felder.push(formel);
         const einheit = el('input', { type: 'text', value: z.einheit || '', class: 'fm-einheit-ein', 'aria-label': 'Einheit Zeile ' + (i + 1), placeholder: 'Einheit',
-          oninput: ev => { z.einheit = ev.target.value.trim(); ausgabeFuellen(i); } });
+          oninput: ev => { z.einheit = ev.target.value.trim(); ausgabeFuellen(i); },
+          onchange: () => { if (i === zeilen.length - 1) einh.vorschlagen(z.einheit); } });
         const menue = [
           i > 0 ? ['hoch_pfeil', 'Nach oben', () => { zeilen.splice(i - 1, 0, zeilen.splice(i, 1)[0]); zeichnen(); R.aendern(); }] : null,
           i < zeilen.length - 1 ? ['runter_pfeil', 'Nach unten', () => { zeilen.splice(i + 1, 0, zeilen.splice(i, 1)[0]); zeichnen(); R.aendern(); }] : null,
