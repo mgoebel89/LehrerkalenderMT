@@ -739,6 +739,17 @@ dialog.breit:has(.aw-bild-gross) { width: min(1500px, calc(100vw - 24px)); }
 .fr-anteil { text-align: right; font-variant-numeric: tabular-nums; }
 .fr-tab { border-collapse: collapse; width: 100%; font-size: .9em; }
 .fr-scroll { overflow-x: auto; max-width: 100%; }
+.fr-latex-vorschau { border-top: 1px dashed var(--linie); padding: 6px 10px; background: var(--bg); display: grid; gap: 2px; overflow-x: auto; }
+.fr-latex-vorschau .fr-ansicht > :first-child { margin-top: 0; }
+.fr-latex-vorschau .fr-ansicht > :last-child { margin-bottom: 0; }
+.fr-latex { vertical-align: middle; }
+.fr-latex .fr-latex-text { font-style: normal; font-family: inherit; }
+.fr-latex sup .fm-op, .fr-latex sub .fm-op { padding: 0; }
+.fr-latex sup, .fr-latex sub { position: relative; vertical-align: baseline; line-height: 1; font-size: .7em; }
+.fr-latex sup { top: -.55em; }
+.fr-latex sub { top: .35em; }
+.fr-latex-vec { position: relative; display: inline-block; }
+.fr-latex-vec::after { content: "→"; position: absolute; left: 0; right: 0; top: -.75em; font-size: .7em; text-align: center; }
 .fr-tab th, .fr-tab td { border-bottom: 1px solid var(--linie); padding: 4px 8px; text-align: left; }
 .fr-tab th { color: var(--leise); font-weight: 600; font-size: .9em; }
 .fr-tab td.warn { color: var(--rot); font-weight: 600; }

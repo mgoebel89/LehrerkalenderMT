@@ -35,7 +35,7 @@ const Fragen = (() => {
     return ziel;
   }
   const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const ansicht = (text, klasse) => html(el('div', { class: 'fr-ansicht ' + (klasse || '') }), text);
+  const ansicht = (text, klasse) => html(el('div', { class: 'fr-ansicht ' + (klasse || '') }), Latex.imText(text));
 
   // --- Bilder: im Browser verkleinern (hoechstens 1600 Pixel, PNG oder bei grossen Bildern JPEG) ---
 
@@ -140,6 +140,7 @@ const Fragen = (() => {
       zurueck();
       const s = getSelection().toString();
       document.execCommand('insertText', false, '$$' + (s || 'U = R \\cdot I') + '$$');
+      latexZeigen();
     };
     const leiste = el('div', { class: 'fr-leiste', role: 'toolbar', 'aria-label': 'Formatierung' },
       knopf(el('b', { text: 'B' }), 'Fett', () => befehl('bold')),
@@ -152,8 +153,18 @@ const Fragen = (() => {
       knopf('$$ Formel', 'Formel in LaTeX (Moodle zeigt sie mit MathJax)', formel),
       klein ? null : knopf('Bild', 'Bild einfügen (auch mit Strg+V oder durch Hineinziehen)', () => { merkeAuswahl(); datei.click(); }),
       knopf('⌫ Format', 'Formatierung entfernen', () => befehl('removeFormat')), datei);
-    const rahmen = el('div', { class: 'fr-editor' + (klein ? ' kompakt' : '') }, leiste, feld);
-    return { element: rahmen, feld, wert: () => feld.innerHTML.trim(), einfuegen: t => befehl('insertText', t) };
+    // Formeln ($$…$$) erscheinen unter dem Textfeld gesetzt, wie Moodle sie mit MathJax zeigt
+    const latex = el('div', { class: 'fr-latex-vorschau', hidden: true, 'aria-live': 'polite' });
+    let latexUhr = null;
+    const latexZeigen = () => {
+      const t = feld.innerHTML;
+      latex.hidden = !Latex.hat(t);
+      if (!latex.hidden) L.setzen(latex, el('span', { class: 'leise klein', text: 'Vorschau: ' }), html(el('div', { class: 'fr-ansicht' }), Latex.imText(t)));
+    };
+    feld.addEventListener('input', () => { clearTimeout(latexUhr); latexUhr = setTimeout(latexZeigen, 300); });
+    const rahmen = el('div', { class: 'fr-editor' + (klein ? ' kompakt' : '') }, leiste, feld, latex);
+    latexZeigen();
+    return { element: rahmen, feld, wert: () => feld.innerHTML.trim(), einfuegen: t => { befehl('insertText', t); latexZeigen(); } };
   }
 
   // --- Sammlung ---

@@ -1,6 +1,6 @@
 # Moodle-Tests: Stand und offene Punkte
 
-Stand 06.12.2026, Version 0.37.0. Die Planung (vier Stufen) liegt als Planungsseite vor. Dieser Text hält fest, was gebaut ist, was noch offen ist und wie berechnete Aufgaben nach Moodle kommen.
+Stand 06.12.2026, Version 0.37.1. Die Planung (vier Stufen) liegt als Planungsseite vor. Dieser Text hält fest, was gebaut ist, was noch offen ist und wie berechnete Aufgaben nach Moodle kommen.
 
 ## Gebaut
 
@@ -11,6 +11,7 @@ Stand 06.12.2026, Version 0.37.0. Die Planung (vier Stufen) liegt als Planungsse
 | 3 | Test einer Prüfung: Aufgaben wählen und ordnen, Themen, Moodle-XML mit Schlagwort, Papiertest als PDF mit Gruppen und Lösungsblatt (README D3c) | 0.36.0 |
 | – | Berechnete Fragen: Einheit der Ergebniszeile füllt das Einheiten-Auswahlmenü vor | 0.36.1 |
 | – | Variable Ersatzwerte für Folgeaufgaben (README D3d) | 0.37.0 |
+| – | LaTeX-Vorschau im Frage-Editor (README D3e) | 0.37.1 |
 
 ## Offen
 
@@ -26,7 +27,7 @@ Am 06.12.2026 erfolgreich geprüft: Import, Aufgaben, berechnete Fragen mit gete
 
 ### Kleinere Reste aus Stufe 1 bis 3
 
-1. **LaTeX-Vorschau im Frage-Editor.** Formeln mit `$$…$$` erscheinen im Editor noch nicht gesetzt. Im PDF werden sie schon richtig dargestellt.
+1. ~~LaTeX-Vorschau im Frage-Editor~~ gebaut in 0.37.1.
 2. ~~Variabler Ersatzwert für Folgeaufgaben~~ gebaut in 0.37.0, siehe unten.
 3. **Papiertest mit eigenen Werten.** Statt nur einen Wertesatz zu wählen, sollen die Werte auch selbst eingetragen werden können.
 4. **Moodle-Anleitung mit Bildschirmfotos.** Bisher gibt es sie nur als Text.
