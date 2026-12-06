@@ -129,17 +129,18 @@ async function klassenZeigen(ziel) {
 
 async function pruefungenZeigen(ziel) {
   const reiter = ziel.startsWith('pruefung-') ? 'pruefungen' : ({ 'pruefungen-vorlagen': 'vorlagen',
-    'pruefungen-schluessel': 'schluessel' })[ziel] || 'pruefungen';
-  const titel = { pruefungen: 'Prüfungen', vorlagen: 'Vorlagen', schluessel: 'Notenschlüssel' }[reiter];
+    'pruefungen-schluessel': 'schluessel', 'pruefungen-fragen': 'fragen' })[ziel] || 'pruefungen';
+  const titel = { pruefungen: 'Prüfungen', vorlagen: 'Vorlagen', schluessel: 'Notenschlüssel', fragen: 'Fragensammlung' }[reiter];
   titelSetzen(titel);
   const ort = el('div', { class: 'stapel' });
   const tab = (id, hash, text, sym) => el('a', { class: 'knopf' + (reiter === id ? ' an' : ''), href: '#' + hash }, L.symbol(sym), text);
   L.setzen(inhalt,
     el('div', { class: 'werkzeug' }, el('h1', { class: 'dreieck', text: titel }),
       el('div', { class: 'segment', role: 'group', 'aria-label': 'Prüfungen' },
-        tab('pruefungen', 'pruefungen', 'Prüfungen', 'pruefung'),
+        tab('pruefungen', 'pruefungen', 'Prüfungen', 'pruefung'), tab('fragen', 'pruefungen-fragen', 'Fragensammlung', 'liste'),
         tab('vorlagen', 'pruefungen-vorlagen', 'Vorlagen', 'formular'), tab('schluessel', 'pruefungen-schluessel', 'Notenschlüssel', 'schluessel'))),
     ort);
+  if (reiter === 'fragen') return Fragen.zeigen(ort);
   await Pruefungen.zeigen(ort, ziel.startsWith('pruefung-') ? ziel : reiter);
 }
 

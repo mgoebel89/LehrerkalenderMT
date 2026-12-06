@@ -21,7 +21,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, abos, abwesenheiten, beobachtungen, db, exporte, formulare, fotoimport, fotos, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, qr, schuelerliste, schule, stundenplan, totp, updates, vpn, wiederherstellung
+from . import VERSION, abos, abwesenheiten, beobachtungen, db, exporte, formulare, fotoimport, fotos, fragen, fragen_moodle, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, qr, schuelerliste, schule, stundenplan, totp, updates, vpn, wiederherstellung
 
 BASIS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(BASIS, "web")
@@ -36,7 +36,8 @@ COOKIE = "lkmt"
 KOPF = "X-Lehrerkalender"
 MAX_BODY = 1024 * 1024
 MAX_BODY_GROSS = 16 * 1024 * 1024        # Fotos und Skizzen der Unterrichtsbesuche (Base64)
-GROSSE_ANFRAGEN = re.compile(r"/api/ub/eintraege/\d+/(foto|skizze)|/api/schueler/fotoimport/(analyse|uebernehmen)|/api/abwesenheiten/(pruefen|einlesen|schultage/pruefen|schultage/einlesen)")
+GROSSE_ANFRAGEN = re.compile(r"/api/ub/eintraege/\d+/(foto|skizze)|/api/schueler/fotoimport/(analyse|uebernehmen)|/api/abwesenheiten/(pruefen|einlesen|schultage/pruefen|schultage/einlesen)"
+                             r"|/api/fragen/import/(pruefen|einlesen)|/api/aufgabenbild(/\d+/ersetzen)?")
 UB_SEITEN = {"": "ub-uebersicht.html", "/einstellungen": "ub-einstellungen.html", "/besuch": "ub-besuch.html", "/erfassen": "ub-erfassen.html"}
 SEITEN = {"/anmelden": "anmelden.html", "/app": "app.html", "/einrichtung": "einrichtung.html", "/einladung": "einladung.html"}
 STATISCH = re.compile(r"/static/([a-z0-9_-]+\.(css|js|svg|png|ico))")
@@ -255,7 +256,8 @@ class Handler(BaseHTTPRequestHandler):
         except (konten.KontoFehler, grunddaten.GrunddatenFehler, notenschluessel.SchluesselFehler, qr.QrFehler,
                 stundenplan.StundenplanFehler, planung.PlanungFehler, abos.AboFehler, pruefungen.PruefungFehler,
                 updates.UpdateFehler, schule.SchuleFehler, formulare.FormularFehler, vpn.VpnFehler, kollegium.KollegiumFehler,
-                wiederherstellung.WiederherstellungFehler, schuelerliste.SchuelerFehler, beobachtungen.BeobachtungFehler, fotoimport.ImportFehler, abwesenheiten.AbwesenheitFehler) as f:
+                wiederherstellung.WiederherstellungFehler, schuelerliste.SchuelerFehler, beobachtungen.BeobachtungFehler, fotoimport.ImportFehler, abwesenheiten.AbwesenheitFehler,
+                fragen.FragenFehler) as f:
             self.fehler(400, str(f))
         except (BrokenPipeError, ConnectionResetError, ssl.SSLError, socket.timeout):
             pass
@@ -675,6 +677,101 @@ def _eigene_schritt(funktion):
             neu = funktion(con, k["id"], daten, None if oid is None else _ganzzahl(oid))
         h.antwort(200, {"ok": True, "id": neu})
     return schritt
+
+
+# --- Fragensammlung fuer Moodle-Tests und Papiertests (0.34.0) ---
+
+def api_fragen(h, con, daten):
+    """Sammlung eines Bildungsgangs: Lernfelder mit Kategorienbaum, dazu die eigenen Standardwerte."""
+    k = h.konto(con)
+    alles = grunddaten.alles(con)
+    gaenge = [{"id": b["id"], "name": b["name"], "kuerzel": b["kuerzel"], "einheit": b["einheit"]}
+              for b in alles["bildungsgaenge"] if b["aktiv"]]
+    bid = h.abfrage("bildungsgang")
+    bid = _ganzzahl(bid) if bid else (gaenge[0]["id"] if gaenge else None)
+    h.antwort(200, {"bildungsgaenge": gaenge, "bildungsgang_id": bid, "lernfelder": fragen.sammlung(con, bid) if bid else [],
+                    "vorgaben": fragen.vorgaben(con, k["id"]), "ich": k["id"], "admin": k["rolle"] == "admin"})
+
+
+def api_fragen_kategorie(h, con, daten, kid):
+    k = h.konto(con)
+    h.antwort(200, {"aufgaben": fragen.aufgaben(con, k, _ganzzahl(kid))})
+
+
+def api_aufgabe(h, con, daten, aid):
+    k = h.konto(con)
+    h.antwort(200, fragen.aufgabe_holen(con, k, _ganzzahl(aid)))
+
+
+def _fragen_schritt(funktion, art=None):
+    """Aenderung an der Fragensammlung; Antwort {ok, id}."""
+    def schritt(h, con, daten, oid=None):
+        k = h.konto(con)
+        with db.transaktion(con):
+            neu = funktion(con, k, daten, None if oid is None else _ganzzahl(oid))
+            if art:
+                db.protokoll(con, k["kuerzel"], art, id=neu if oid is None else int(oid))
+        h.antwort(200, {"ok": True, "id": neu})
+    return schritt
+
+
+def api_aufgabenbild(h, con, daten, bid):
+    """Bild einer Aufgabe. Die Adresse bleibt beim Verkleinern gleich, deshalb nur kurz zwischenspeichern."""
+    h.konto(con)
+    typ, inhalt = fragen.bild(con, _ganzzahl(bid))
+    h.antwort(200, inhalt, typ, extra=[("Cache-Control", "private, max-age=300")], cache=True)
+
+
+def api_aufgabenbild_neu(h, con, daten):
+    k = h.konto(con)
+    with db.transaktion(con):
+        bid = fragen.bild_speichern(con, k["id"], daten.get("bild"), daten.get("name") or "")
+    h.antwort(200, {"ok": True, "id": bid, "url": "/api/aufgabenbild/%d" % bid})
+
+
+def api_aufgabenbild_ersetzen(h, con, daten, bid):
+    k = h.konto(con)
+    with db.transaktion(con):
+        r = fragen.bild_ersetzen(con, k, _ganzzahl(bid), daten.get("bild"))
+    h.antwort(200, dict(r, ok=True))
+
+
+def api_fragen_import_pruefen(h, con, daten):
+    h.konto(con)
+    h.antwort(200, fragen_moodle.pruefen(con, daten.get("xml"), daten.get("bildungsgang_id"), daten.get("lernfeld_id")))
+
+
+def api_fragen_import_einlesen(h, con, daten):
+    k = h.konto(con)
+    with db.transaktion(con):
+        r = fragen_moodle.einlesen(con, k, daten.get("xml"), daten.get("bildungsgang_id"), daten.get("lernfeld_id"),
+                                   "neu" if daten.get("doppelte") == "neu" else "ueberspringen")
+        db.protokoll(con, k["kuerzel"], "fragen_import", aufgaben=r["aufgaben"], uebersprungen=r["uebersprungen"])
+    h.antwort(200, r)
+
+
+def api_fragen_export(h, con, daten):
+    """Moodle-XML einer Kategorie (mit Unterkategorien) oder einer Aufgabe."""
+    h.konto(con)
+    if h.abfrage("aufgabe"):
+        a = fragen._aufgabe(con, _ganzzahl(h.abfrage("aufgabe")))
+        ids, name = [a["id"]], a["name"]
+    elif h.abfrage("kategorie"):
+        kid = _ganzzahl(h.abfrage("kategorie"))
+        ids, name = fragen_moodle.kategorie_aufgaben(con, kid), fragen.kategorie_pfad(con, kid)[-1]
+    else:
+        raise Fehler(400, "Bitte eine Kategorie oder Aufgabe wählen.")
+    if not ids:
+        raise Fehler(400, "In dieser Kategorie liegen noch keine Aufgaben.")
+    datei = "moodle-%s-%s.xml" % (re.sub(r"[^A-Za-z0-9ÄÖÜäöüß_-]+", "-", name).strip("-")[:60] or "fragen", db.heute().isoformat())
+    h.herunterladen(fragen_moodle.exportieren(con, ids).encode("utf-8"), "application/xml", datei)
+
+
+def api_fragen_vorgaben(h, con, daten):
+    k = h.konto(con)
+    with db.transaktion(con):
+        v = fragen.vorgaben_setzen(con, k["id"], daten)
+    h.antwort(200, {"ok": True, "vorgaben": v})
 
 
 # --- Planung (Stufe C1): Bibliothek, Themenfolge, Fliessen ---
@@ -1800,6 +1897,25 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("POST", r"/api/abo/" + ID, _abo_schritt(lambda con, k, d, i: abos.speichern(con, k, d, i), "abo_geaendert")),
     ("POST", r"/api/abo/" + ID + "/loeschen", _abo_schritt(lambda con, k, d, i: abos.loeschen(con, k, i), "abo_geloescht")),
     ("POST", r"/api/abo/" + ID + "/abrufen", api_abo_abrufen),
+    ("GET", r"/api/fragen", api_fragen),
+    ("GET", r"/api/fragen/kategorie/" + ID, api_fragen_kategorie),
+    ("POST", r"/api/fragen/kategorie", _fragen_schritt(lambda con, k, d, _: fragen.kategorie_speichern(con, k, d))),
+    ("POST", r"/api/fragen/kategorie/" + ID, _fragen_schritt(lambda con, k, d, i: fragen.kategorie_speichern(con, k, d, i))),
+    ("POST", r"/api/fragen/kategorie/" + ID + "/loeschen",
+     _fragen_schritt(lambda con, k, d, i: fragen.kategorie_loeschen(con, k, i), "fragen_kategorie_geloescht")),
+    ("POST", r"/api/fragen/vorgaben", api_fragen_vorgaben),
+    ("POST", r"/api/fragen/import/pruefen", api_fragen_import_pruefen),
+    ("POST", r"/api/fragen/import/einlesen", api_fragen_import_einlesen),
+    ("GET", r"/api/fragen/export", api_fragen_export),
+    ("GET", r"/api/aufgabe/" + ID, api_aufgabe),
+    ("POST", r"/api/aufgabe", _fragen_schritt(lambda con, k, d, _: fragen.aufgabe_speichern(con, k, d))),
+    ("POST", r"/api/aufgabe/" + ID, _fragen_schritt(lambda con, k, d, i: fragen.aufgabe_speichern(con, k, d, i))),
+    ("POST", r"/api/aufgabe/" + ID + "/loeschen", _fragen_schritt(lambda con, k, d, i: fragen.aufgabe_loeschen(con, k, i), "aufgabe_geloescht")),
+    ("POST", r"/api/aufgabe/" + ID + "/kopieren",
+     _fragen_schritt(lambda con, k, d, i: fragen.aufgabe_kopieren(con, k, i, d.get("kategorie_id")), "aufgabe_kopiert")),
+    ("POST", r"/api/aufgabenbild", api_aufgabenbild_neu),
+    ("GET", r"/api/aufgabenbild/" + ID, api_aufgabenbild),
+    ("POST", r"/api/aufgabenbild/" + ID + "/ersetzen", api_aufgabenbild_ersetzen),
     ("GET", r"/api/bibliothek", api_bibliothek),
     ("POST", r"/api/baustein", _planung_schritt(lambda con, k, d, _: planung.baustein_speichern(con, k, d))),
     ("POST", r"/api/baustein/" + ID, _planung_schritt(lambda con, k, d, i: planung.baustein_speichern(con, k, d, i))),

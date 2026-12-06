@@ -256,14 +256,20 @@ const L = {
       titel ? L.el('div', { class: 'mk', text: titel }) : null,
       punkte.filter(Boolean).map(([sym, text, aktion, klasse]) => L.el('button', { type: 'button', role: 'menuitem', class: klasse || null,
         onclick: () => { L.menueZu(); aktion(); } }, L.symbol(sym), text)));
-    document.body.appendChild(m);
-    let x = ev.pageX, y = ev.pageY;
+    // in einem offenen Fenster (dialog, oberste Ebene) muss das Menue im Fenster liegen, sonst liegt es dahinter
+    const fenster = (ev.currentTarget && ev.currentTarget.closest && ev.currentTarget.closest('dialog[open]')) || document.querySelector('dialog[open]');
+    if (fenster) {
+      m.style.position = 'fixed';
+      fenster.appendChild(m);
+    } else document.body.appendChild(m);
+    const sx = fenster ? 0 : scrollX, sy = fenster ? 0 : scrollY;
+    let x = fenster ? ev.clientX : ev.pageX, y = fenster ? ev.clientY : ev.pageY;
     if (!x && !y && ev.currentTarget && ev.currentTarget.getBoundingClientRect) {
       const r = ev.currentTarget.getBoundingClientRect();
-      x = r.left + scrollX + 24; y = r.bottom + scrollY;
+      x = r.left + sx + 24; y = r.bottom + sy;
     }
-    m.style.left = Math.max(8, Math.min(x, document.documentElement.clientWidth + scrollX - m.offsetWidth - 8)) + 'px';
-    m.style.top = Math.max(8, Math.min(y + 4, scrollY + innerHeight - m.offsetHeight - 8)) + 'px';
+    m.style.left = Math.max(8, Math.min(x, document.documentElement.clientWidth + sx - m.offsetWidth - 8)) + 'px';
+    m.style.top = Math.max(8, Math.min(y + 4, sy + innerHeight - m.offsetHeight - 8)) + 'px';
     const knoepfe = [...m.querySelectorAll('button')];
     m.addEventListener('keydown', e => {
       const i = knoepfe.indexOf(document.activeElement);
