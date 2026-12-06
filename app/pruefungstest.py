@@ -410,6 +410,23 @@ def _rechnen(a, werte):
     return env, fehler, dict(baeume)
 
 
+def mit_ersatz(a, werte):
+    """Aufgabe fuer das Blatt: berechnete Teilaufgaben mit Ersatzwerten bekommen den Hinweis mit eingesetzten Zahlen."""
+    if not any(t["typ"] == "berechnet" and t["daten"].get("ersatz") for t in a["teile"]):
+        return a
+    _, _, baeume = _rechnen(a, werte)
+    winkel = formel.BOGEN if a["rechnung"].get("winkel") == formel.BOGEN else formel.GRAD
+    teile = []
+    for t in a["teile"]:
+        ersatz = t["daten"].get("ersatz") if t["typ"] == "berechnet" else None
+        if ersatz:
+            _, fehler, fest = formel.ersatz_kette(list(baeume.items()), werte, ersatz, winkel)
+            if all(e["name"] in fest for e in ersatz):
+                t = dict(t, text=(t["text"] or "") + formel.ersatz_hinweis(ersatz, lambda i, e: formel.zahl_text(fest[e["name"]][0])))
+        teile.append(t)
+    return dict(a, teile=teile)
+
+
 def _gruppen(eintraege):
     gruppen = [{"thema": None, "eintraege": []}]
     for i, e in enumerate(eintraege):
@@ -517,6 +534,16 @@ def loesung(a, t, env, fehler, baeume, texte, reihe=None):
             aus["kurz"] = ("%s %s" % (gerundet, letzte.get("einheit", ""))).strip()
             tol = "± %s %%" % _fmt(d.get("toleranz", 0)) if d.get("toleranzart") == "relativ" else "± %s" % formel.zahl_text(d.get("toleranz", 0))
             aus["hinweis"] = "Ergebnis gerundet: %s (%s)" % (aus["kurz"], tol)
+        if d.get("ersatz"):
+            werte = {k: v for k, v in env.items() if k not in baeume}
+            winkel = formel.BOGEN if a["rechnung"].get("winkel") == formel.BOGEN else formel.GRAD
+            env2, fehler2, fest = formel.ersatz_kette(list(baeume.items()), werte, d["ersatz"], winkel)
+            if all(e["name"] in fest for e in d["ersatz"]) and letzte["name"] in env2:
+                mit = ", ".join("%s = %s%s" % (e["name"], formel.zahl_text(fest[e["name"]][0]), " " + e["einheit"] if e["einheit"] else "")
+                                for e in d["ersatz"])
+                gerundet = formel.zahl_text(env2[letzte["name"]], d.get("stellen", 4), d.get("stellenart", "signifikant"))
+                aus["zeilen"].append("Mit Ersatzwert %s: %s = %s %s" % (mit, letzte["name"], gerundet, letzte.get("einheit", "")))
+                aus["hinweis"] += "; mit Ersatzwert %s %s ebenfalls richtig" % (gerundet, letzte.get("einheit", ""))
     elif t["typ"] == "berechnet":
         for ant in d.get("antworten", []):
             if ant.get("anteil", 0) <= 0:

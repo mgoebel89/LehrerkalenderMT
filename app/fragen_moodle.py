@@ -15,6 +15,7 @@ import base64
 import decimal
 import hashlib
 import html
+import itertools
 import json
 import re
 import urllib.parse
@@ -232,6 +233,12 @@ class _Leser:
                                               "anteil": _zahl(a.get("fraction"), 0), "feedback": self.textfeld(a, "feedback")}
                                              for a in q.findall("answer")],
                                "variablen": variablen}, **self.einheit_optionen(q, name))
+            ersatz = [v["name"] for v in variablen if ERSATZ.match(v["name"])]
+            if ersatz:            # Ersatzwerte aus dem eigenen Export: Hinweis, Antworten und Datensaetze weg
+                variablen[:] = [v for v in variablen if v["name"] not in ersatz]
+                e["daten"]["antworten"] = [a for a in e["daten"]["antworten"] if not any("{%s}" % n in a["formel"] for n in ersatz)]
+                e["text"] = re.sub(r"<p>(?:(?!</p>).)*\{ers\d+_lk[0-9a-f]{5}\}(?:(?!</p>).)*</p>", "", e["text"], flags=re.S)
+                self.hinweis("Ersatzwerte für Folgeaufgaben werden nicht eingelesen. Bitte bei Bedarf in der Teilaufgabe neu anlegen.")
             for v in variablen:   # beim Export geteilte Variablen (ub_lk1a2b3) wieder unter ihrem Namen
                 m = GETEILT.match(v["name"])
                 if m and v["status"] == "shared":
@@ -447,6 +454,7 @@ def einlesen(con, konto, text, bildungsgang_id=None, lernfeld_id=None, doppelte=
 
 
 GETEILT = re.compile(r"^([A-Za-z][A-Za-z0-9_]*?)_lk[0-9a-f]{5}$")   # beim Export geteilte Variablen (siehe _geteilt_name)
+ERSATZ = re.compile(r"^ers\d+_lk[0-9a-f]{5}$")                     # Ersatzwerte fuer Folgeaufgaben (siehe _Schreiber.ersatz)
 
 
 def _ersetze_namen(text, alt, neu, klammern):
@@ -636,22 +644,62 @@ class _Schreiber:
     def beschreibung(self, name, text):
         self.zeilen += self.kopf("description", name, text, 0, 0) + ["</question>"]
 
-    def berechnet(self, d, text, r):
-        """Berechnete Frage mit Rechnung: Zeilen zu einer Formel zusammensetzen, Variablen als Datensaetze."""
+    @staticmethod
+    def ersatz(d, r):
+        """Ersatzwerte einer Teilaufgabe fuer Moodle: [(ersatz, datensatzname, werte je Wertesatz)]. Moodle kennt keine
+        Zwischenergebnisse; der Ersatzwert ist deshalb ein eigener (privater) Datensatz mit den gerundeten Werten."""
+        aus = []
+        if not d.get("ersatz") or not r.get("saetze"):
+            return aus
+        reihen = []
+        for satz in r["saetze"]:
+            _, fehler, fest = formel.ersatz_kette(r["baeume"], satz, d["ersatz"], r["winkel"])
+            if any(k.startswith("Ersatz ") for k in fehler):
+                return []
+            reihen.append(fest)
+        for i, e in enumerate(d["ersatz"], 1):
+            werte = [f[e["name"]][0] for f in reihen]
+            roh = "%s|%s|%s|%s|%s" % (e["name"], e["formel"], e["einheit"], e["stellen"], werte)
+            aus.append((e, "ers%d_lk%s" % (i, hashlib.sha1(roh.encode()).hexdigest()[:5]), werte))
+        return aus
+
+    def berechnet(self, d, text, r, ersatz=()):
+        """Berechnete Frage mit Rechnung: Zeilen zu einer Formel zusammensetzen, Variablen als Datensaetze. Mit Ersatzwerten
+        gibt es weitere richtige Antworten: dieselbe Rechnung mit den Ersatzwerten statt der frueheren Ergebnisse."""
         baeume, geteilt = r["baeume"], r["geteilt"]
-        formel_text = formel.moodle(dict(baeume)[d["zeilen"][-1]["name"]], dict(baeume), r["winkel"], r["umbenennen"])
+        ziel = dict(baeume)[d["zeilen"][-1]["name"]]
+        formeln = [formel.moodle(ziel, dict(baeume), r["winkel"], r["umbenennen"])]
+        for k in range(1, len(ersatz) + 1):
+            for auswahl in itertools.combinations(ersatz, k):
+                zeilen = dict(baeume)
+                for e, ds, _ in auswahl:
+                    zeilen[e["name"]] = ("n", ds) if e["faktor"] == 1 else ("/", ("n", ds), ("z", float(e["faktor"])))
+                f = formel.moodle(ziel, zeilen, r["winkel"], r["umbenennen"])
+                if f not in formeln:
+                    formeln.append(f)
+        formel_text = " ".join(formeln)
         benutzt = re.findall(r"\{([A-Za-z][A-Za-z0-9_]*)\}", formel_text) + re.findall(r"\{([A-Za-z][A-Za-z0-9_]*)\}", text or "")
         relativ = d["toleranzart"] == "relativ"
         z = ["<synchronize>%d</synchronize>" % (1 if geteilt else 0), "<single>0</single>", "<answernumbering>abc</answernumbering>",
              "<shuffleanswers>1</shuffleanswers>", "<correctfeedback><text></text></correctfeedback>",
-             "<partiallycorrectfeedback><text></text></partiallycorrectfeedback>", "<incorrectfeedback><text></text></incorrectfeedback>",
-             '<answer fraction="100"><text>%s</text><tolerance>%s</tolerance><tolerancetype>%d</tolerancetype>'
-             '<correctanswerformat>%d</correctanswerformat><correctanswerlength>%d</correctanswerlength>'
-             '<feedback format="html"><text></text></feedback></answer>'
-             % (_esc(formel_text), _z(d["toleranz"] / 100 if relativ else d["toleranz"]), 1 if relativ else 2,
-                2 if d["stellenart"] == "signifikant" else 1, d["stellen"])]
+             "<partiallycorrectfeedback><text></text></partiallycorrectfeedback>", "<incorrectfeedback><text></text></incorrectfeedback>"]
+        for nr, f in enumerate(formeln):
+            z.append('<answer fraction="100"><text>%s</text><tolerance>%s</tolerance><tolerancetype>%d</tolerancetype>'
+                     '<correctanswerformat>%d</correctanswerformat><correctanswerlength>%d</correctanswerlength>'
+                     '<feedback format="html"><text>%s</text></feedback></answer>'
+                     % (_esc(f), _z(d["toleranz"] / 100 if relativ else d["toleranz"]), 1 if relativ else 2,
+                        2 if d["stellenart"] == "signifikant" else 1, d["stellen"], "" if nr == 0 else "Richtig mit dem Ersatzwert gerechnet."))
         z += self.einheiten(d)
         z.append("<dataset_definitions>")
+        for e, ds, werte in ersatz:
+            stellen = max(len(_z(w).partition(".")[2]) for w in werte)
+            z.append("<dataset_definition><status><text>private</text></status><name><text>%s</text></name><type>calculated</type>"
+                     "<distribution><text>uniform</text></distribution><minimum><text>%s</text></minimum><maximum><text>%s</text></maximum>"
+                     "<decimals><text>%d</text></decimals><itemcount>%d</itemcount><dataset_items>%s</dataset_items>"
+                     "<number_of_items>%d</number_of_items></dataset_definition>"
+                     % (ds, _z(min(werte)), _z(max(werte)), min(stellen, 10), len(werte),
+                        "".join("<dataset_item><number>%d</number><value>%s</value></dataset_item>" % (i, _z(w))
+                                for i, w in enumerate(werte, 1)), len(werte)))
         for v in r["variablen"]:
             name = r["umbenennen"].get(v["name"], v["name"])
             if name not in benutzt:
@@ -673,10 +721,14 @@ class _Schreiber:
             self.zeilen.append(_roh_umbenennen(d["xml"], name, t["punkte"], self.schlagwort))
             return
         typ = {"multichoice": "multichoice", "numerisch": "numerical", "freitext": "essay"}.get(t["typ"]) or d.get("moodle_typ", "calculated")
+        ersatz = []
         if t["typ"] == "berechnet" and "zeilen" in d:
             typ = "calculated"
             if rechnung["umbenennen"]:
                 text = formel.PLATZHALTER.sub(lambda m: "{%s}" % rechnung["umbenennen"].get(m.group(1), m.group(1)), text or "")
+            ersatz = self.ersatz(d, rechnung)
+            if ersatz:
+                text = (text or "") + formel.ersatz_hinweis([x[0] for x in ersatz], lambda i, e: "{%s}" % ersatz[i][1])
         z = self.kopf(typ, name, text, t["punkte"], t["abzug"], t["feedback"])
         if t["typ"] == "multichoice":
             z += ["<single>%s</single>" % ("true" if d["einzeln"] else "false"),
@@ -702,7 +754,7 @@ class _Schreiber:
                   "<filetypeslist></filetypeslist>", self.textfeld("graderinfo", d["bewertungshinweis"]),
                   self.textfeld("responsetemplate", d["vorlage"])]
         elif t["typ"] == "berechnet" and "zeilen" in d:
-            z += self.berechnet(d, text, rechnung)
+            z += self.berechnet(d, text, rechnung, ersatz)
         elif t["typ"] == "berechnet":
             z += ["<synchronize>%d</synchronize>" % d.get("synchronisieren", 0), "<single>0</single>", "<answernumbering>abc</answernumbering>",
                   "<shuffleanswers>1</shuffleanswers>", "<correctfeedback><text></text></correctfeedback>",

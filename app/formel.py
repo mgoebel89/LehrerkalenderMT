@@ -624,6 +624,125 @@ def kette(baeume, werte, winkel):
     return env, fehler
 
 
+# --- Ersatzwerte fuer Folgeaufgaben ---
+# Eine Teilaufgabe rechnet mit dem Ergebnis einer frueheren (z. B. I_B aus a). Wer a) nicht loesen konnte, rechnet mit
+# einem Ersatzwert weiter, der hier je Wertesatz aus einer Formel entsteht und auf wenige Stellen gerundet wird.
+
+VORSATZ = {"": 0, "p": -12, "n": -9, "µ": -6, "μ": -6, "u": -6, "m": -3, "c": -2, "d": -1, "k": 3, "M": 6, "G": 9}
+MAX_ERSATZ = 3
+
+
+def ersatz_faktor(einheit, grund):
+    """Faktor fuer die Anzeige in einheit, wenn die Rechnung in grund rechnet (mA bei A -> 1000); None, wenn unklar."""
+    einheit, grund = (einheit or "").strip(), (grund or "").strip()
+    if einheit == grund:
+        return 1
+    for vg, eg in VORSATZ.items():
+        if not grund.startswith(vg) or len(grund) <= len(vg):
+            continue
+        basis = grund[len(vg):]
+        if einheit.endswith(basis) and einheit[:-len(basis)] in VORSATZ:
+            n = eg - VORSATZ[einheit[:-len(basis)]]
+            return 10 ** n if n >= 0 else float("1e%d" % n)
+    return None
+
+
+def ersatz_lesen(liste, frueher, variablen, einheiten, eigene):
+    """Ersatzwerte einer Teilaufgabe pruefen -> [{name, formel, stellen, einheit, faktor}] (FormelFehler bei Fehlern).
+    frueher: Zeilennamen frueherer Teilaufgaben, einheiten: {zeile: einheit}, eigene: [(name, baum)] dieser Teilaufgabe."""
+    if not liste:
+        return []
+    if not isinstance(liste, list) or len(liste) > MAX_ERSATZ:
+        raise FormelFehler("Höchstens %d Ersatzwerte je Teilaufgabe." % MAX_ERSATZ)
+    aus, gesehen = [], set()
+    benutzt = set()
+    for _, b in eigene:
+        benutzt.update(namen(b))
+    for e in liste:
+        e = e if isinstance(e, dict) else {}
+        name = str(e.get("name") or "").strip()
+        if not name:
+            continue
+        if name not in frueher:
+            raise FormelFehler("Ersatzwert: „%s“ ist kein Ergebnis einer früheren Teilaufgabe." % name)
+        if name in gesehen:
+            raise FormelFehler("Ersatzwert: „%s“ steht doppelt." % name)
+        gesehen.add(name)
+        if name not in benutzt:
+            raise FormelFehler("Ersatzwert: Die Rechnung dieser Teilaufgabe benutzt „%s“ nicht." % name)
+        text = str(e.get("formel") or "").strip() or name
+        try:
+            b = lesen(text)
+        except FormelFehler as f:
+            raise FormelFehler("Ersatzwert für „%s“: %s" % (name, f))
+        for n in namen(b):
+            if n not in variablen and n not in frueher:
+                raise FormelFehler("Ersatzwert für „%s“: „%s“ ist weder Variable noch Ergebnis einer früheren Teilaufgabe." % (name, n))
+        try:
+            stellen = int(e.get("stellen") if e.get("stellen") not in (None, "") else 2)
+        except (TypeError, ValueError):
+            raise FormelFehler("Ersatzwert für „%s“: Bitte die Stellen als Zahl angeben." % name)
+        if not 1 <= stellen <= 6:
+            raise FormelFehler("Ersatzwert für „%s“: 1 bis 6 signifikante Stellen." % name)
+        einheit = str(e.get("einheit") or einheiten.get(name, "")).strip()[:20]
+        faktor = ersatz_faktor(einheit, einheiten.get(name, ""))
+        if faktor is None:
+            raise FormelFehler("Ersatzwert für „%s“: Die Einheit „%s“ passt nicht zu „%s“." % (name, einheit, einheiten.get(name, "")))
+        aus.append({"name": name, "formel": text[:200], "stellen": stellen, "einheit": einheit, "faktor": faktor})
+    return aus
+
+
+def ersatz_kette(baeume, werte, ersatz, winkel):
+    """Rechnung mit Ersatzwerten: Ersatz aus den richtigen Werten, dann alle Zeilen neu mit den Ersatzwerten fest.
+    -> (env, fehler, {name: (anzeige, wert)}); anzeige ist gerundet in der Einheit des Ersatzwerts."""
+    env, fehler = kette(baeume, werte, winkel)
+    fest = {}
+    for e in ersatz:
+        try:
+            x = auswerten(lesen(e["formel"]), env, winkel)
+        except FormelFehler as f:
+            fehler["Ersatz " + e["name"]] = str(f)
+            continue
+        anzeige = runden(x * e["faktor"], e["stellen"], "signifikant")
+        fest[e["name"]] = (anzeige, anzeige / e["faktor"])
+    start = dict(werte)
+    start.update({n: w for n, (_, w) in fest.items()})
+    env2, fehler2 = kette([(n, b) for n, b in baeume if n not in fest], start, winkel)
+    for k, v in fehler.items():
+        if k.startswith("Ersatz "):
+            fehler2[k] = v
+    return env2, fehler2, fest
+
+
+def ersatz_gleich(wahr, wert, toleranz, art):
+    """Ist der Ersatzwert (praktisch) das richtige Ergebnis? Dann verraet er die fruehere Teilaufgabe."""
+    if art == "relativ":
+        grenze = abs(wahr) * max(toleranz, 0.001) / 100
+    else:
+        grenze = max(toleranz, abs(wahr) * 1e-9)
+    return abs(wert - wahr) <= grenze
+
+
+def ersatz_name_html(name):
+    teile = name.split("_", 1)
+    h = html.escape(teile[0])
+    if len(teile) > 1 and teile[1]:
+        h += "<sub>%s</sub>" % html.escape(teile[1].replace("_", " "))
+    return h
+
+
+def ersatz_hinweis(ersatz, wert_text):
+    """Hinweis unter der Teilaufgabe. wert_text(i, e) -> Text fuer den Wert (Zahl im Papiertest, {platzhalter} in Moodle)."""
+    if not ersatz:
+        return ""
+    teile = ["%s = %s%s" % (ersatz_name_html(e["name"]), wert_text(i, e), (" " + html.escape(e["einheit"])) if e["einheit"] else "")
+             for i, e in enumerate(ersatz)]
+    namen_ = [ersatz_name_html(e["name"]) for e in ersatz]
+    liste = teile[0] if len(teile) == 1 else ", ".join(teile[:-1]) + " und " + teile[-1]
+    wer = namen_[0] if len(namen_) == 1 else ", ".join(namen_[:-1]) + " oder " + namen_[-1]
+    return "<p><i>Falls Sie %s nicht berechnen konnten, rechnen Sie mit %s weiter.</i></p>" % (wer, liste)
+
+
 def vorschau(rechnung, teile, satz=0):
     """Live-Ansicht fuer den Editor, wirft nie: je berechnetem Teil die Zeilen (HTML, Wert im gewaehlten Satz, Fehler),
     die Moodle-Formel, die Probe ueber alle Wertesaetze und unbekannte Namen (zum Anlegen als Variable).
@@ -634,11 +753,13 @@ def vorschau(rechnung, teile, satz=0):
     saetze = [s for s in (rechnung.get("saetze") or []) if isinstance(s, dict)][:100]
     satz = satz if isinstance(satz, int) and 0 <= satz < len(saetze) else 0
     alle, aus = [], []          # alle gueltigen Zeilen in Reihenfolge (auch aus frueheren Teilen)
-    bekannt = {}
+    bekannt, einheiten, toleranz, ersaetze = {}, {}, {}, []
     for t in teile if isinstance(teile, list) else []:
         if not isinstance(t, dict):
             aus.append(None)
+            ersaetze.append([])
             continue
+        vorher, eigene = list(bekannt), []
         zeilen, unbekannt = [], []
         for nr, z in enumerate((t.get("zeilen") or [])[:30], 1):
             z = z if isinstance(z, dict) else {}
@@ -660,11 +781,21 @@ def vorschau(rechnung, teile, satz=0):
                                        else "„%s“ ist weder Variable noch frühere Zeile." % fehlend[0])
                 bekannt[name] = b
                 alle.append((name, b))
+                eigene.append((name, b))
+                einheiten[name] = str(z.get("einheit") or "").strip()
+                toleranz[name] = (_zahl_oder(t.get("toleranz"), 1), "absolut" if t.get("toleranzart") == "absolut" else "relativ")
                 e["gueltig"] = True
             except FormelFehler as f:
                 e["fehler"] = str(f)
             zeilen.append(e)
-        aus.append({"zeilen": zeilen, "unbekannt": unbekannt, "stellen": int(t.get("stellen") or 4) if str(t.get("stellen") or "4").isdigit() else 4,
+        ersatz, ersatz_fehler = [], None
+        if t.get("ersatz"):
+            try:
+                ersatz = ersatz_lesen(t.get("ersatz"), vorher, vnamen, einheiten, eigene)
+            except FormelFehler as f:
+                ersatz_fehler = str(f)
+        ersaetze.append(ersatz)
+        aus.append({"ersatz_fehler": ersatz_fehler, "zeilen": zeilen, "unbekannt": unbekannt, "stellen": int(t.get("stellen") or 4) if str(t.get("stellen") or "4").isdigit() else 4,
                     "stellenart": "nachkomma" if t.get("stellenart") == "nachkomma" else "signifikant"})
     # rechnen: gewaehlter Satz fuer die Zeilen, alle Saetze fuer die Probe
     ergebnisse = []
@@ -695,4 +826,37 @@ def vorschau(rechnung, teile, satz=0):
                     x = env[letzte["name"]]
                     t["probe"].append({"wert": x, "text": zahl_text(x), "gerundet": zahl_text(x, t["stellen"], t["stellenart"])})
         t["fehler_saetze"] = sum(1 for p in t["probe"] if p.get("fehler"))
+    for t, ersatz in zip(aus, ersaetze):
+        if t is None or not ersatz:
+            continue
+        t["ersatz"] = [{"name": e["name"], "einheit": e["einheit"], "text": "", "gleich": [], "fehler": None} for e in ersatz]
+        letzte = t["zeilen"][-1] if t["zeilen"] else None
+        for k, s in enumerate(saetze):
+            werte = _satz_werte(s, vnamen)
+            env, fehler, fest = ersatz_kette(alle, werte, ersatz, winkel)
+            wahr = ergebnisse[k][0]
+            for e, info in zip(ersatz, t["ersatz"]):
+                if "Ersatz " + e["name"] in fehler:
+                    if info["fehler"] is None:
+                        info["fehler"] = "Wertesatz %d: %s" % (k + 1, fehler["Ersatz " + e["name"]])
+                    continue
+                anzeige, wert = fest[e["name"]]
+                if k == satz:
+                    info["text"] = zahl_text(anzeige)
+                tol, art = toleranz.get(e["name"], (1, "relativ"))
+                if e["name"] in wahr and ersatz_gleich(wahr[e["name"]], wert, tol, art):
+                    info["gleich"].append(k + 1)
+            if k == satz and letzte and letzte["gueltig"]:
+                if letzte["name"] in fehler:
+                    t["mit_ersatz_fehler"] = fehler[letzte["name"]]
+                elif letzte["name"] in env:
+                    t["mit_ersatz"] = zahl_text(env[letzte["name"]], t["stellen"], t["stellenart"])
     return {"teile": aus, "satz": satz}
+
+
+def _zahl_oder(x, vorgabe):
+    try:
+        x = float(str(x).replace(",", "."))
+        return x if math.isfinite(x) and x >= 0 else vorgabe
+    except (TypeError, ValueError):
+        return vorgabe

@@ -775,7 +775,8 @@ def test_blatt(con, st, bild, blatt, p, druck, aufgaben, eintraege, kd):
         for i in g["eintraege"]:
             e = eintraege[i]
             a = aufgaben[e["aufgabe_id"]]
-            _, texte = pruefungstest._werte(a, _satz(druck, a, blatt))
+            werte, texte = pruefungstest._werte(a, _satz(druck, a, blatt))
+            a = pruefungstest.mit_ersatz(a, werte)
             if a["teile"]:
                 nr += 1
             reihen = {t["id"]: pruefungstest._antworten(p["id"], t, druck, blatt["v"]) for t in a["teile"] if t["typ"] == "multichoice"}
