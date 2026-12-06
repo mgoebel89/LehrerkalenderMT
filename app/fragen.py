@@ -28,13 +28,13 @@ import math
 import re
 import struct
 
-from . import db, grunddaten, pdf
+from . import db, formel, grunddaten, pdf
 
 natuerlich = grunddaten.natuerlich
 
 TYPEN = {"multichoice": "Multiple Choice", "numerisch": "Numerisch", "freitext": "Freitext", "berechnet": "Berechnet",
          "roh": "aus Moodle"}
-NEU_ERLAUBT = ("multichoice", "numerisch", "freitext")      # berechnet und roh entstehen (noch) nur beim Import
+NEU_ERLAUBT = ("multichoice", "numerisch", "freitext", "berechnet")      # roh entsteht nur beim Import
 BAUARTEN = ("beschreibung", "einzeln")                      # mehrteilige Aufgaben fuer Moodle (Standard: beschreibung)
 NUMMERIERUNG = ("abc", "ABCD", "123", "iii", "IIII", "none")
 MAX_TEXT = 200000
@@ -43,7 +43,7 @@ BILD_URL = re.compile(r"^/api/aufgabenbild/(\d+)$")
 BILD_IN_TEXT = re.compile(r"/api/aufgabenbild/(\d+)")
 
 VORGABEN = {"toleranz": 1.0, "toleranzart": "relativ", "stellen": 4, "stellenart": "signifikant", "einheit_abzug": 0.1,
-            "abzug": 0.3333333, "vorsaetze": {"A": ["µ", "m", ""], "V": ["m", "", "k"], "Ω": ["", "k", "M"], "W": ["m", "", "k"]}}
+            "abzug": 0.3333333, "wertesaetze": 20, "winkel": "grad", "vorsaetze": {"A": ["µ", "m", ""], "V": ["m", "", "k"], "Ω": ["", "k", "M"], "W": ["m", "", "k"]}}
 VORSAETZE = {"p": 1e12, "n": 1e9, "µ": 1e6, "m": 1e3, "": 1.0, "k": 1e-3, "M": 1e-6, "G": 1e-9}
 
 
@@ -225,6 +225,8 @@ def vorgaben_setzen(con, lid, daten):
         "stellenart": daten.get("stellenart") if daten.get("stellenart") in ("signifikant", "nachkomma") else "signifikant",
         "einheit_abzug": _zahl(daten.get("einheit_abzug"), "den Abzug bei falscher Einheit", 0, 1),
         "abzug": _zahl(daten.get("abzug"), "den Abzug je Wiederholung", 0, 1),
+        "wertesaetze": int(_zahl(daten.get("wertesaetze", 20), "die Anzahl der Wertesätze", 1, 100)),
+        "winkel": "bogen" if daten.get("winkel") == "bogen" else "grad",
     }
     vs = daten.get("vorsaetze") or {}
     if not isinstance(vs, dict) or len(vs) > 40:
@@ -448,11 +450,15 @@ def hinweise_teil(t):
             h.append("LaTeX in Einheit")
         if any(e.get("name", "").endswith("ω") or e.get("name", "") == "ω" for e in d.get("einheiten", [])):
             h.append("ω statt Ω?")
+    elif t["typ"] == "berechnet" and "zeilen" in d:
+        if float(d.get("toleranz") or 0) == 0:
+            h.append("Toleranz 0")
     return h
 
 
 def aufgabe_holen(con, konto, aid):
     a = dict(_aufgabe(con, aid))
+    a["rechnung"] = json.loads(a["rechnung"]) if a.get("rechnung") else {}
     a["teile"] = [_teil_dict(z) for z in con.execute("SELECT * FROM aufgabe_teil WHERE aufgabe_id = ? ORDER BY reihenfolge, id", (aid,))]
     a["darf"] = _darf(konto, a["besitzer_id"])
     a["kategorie_pfad"] = kategorie_pfad(con, a["kategorie_id"])
@@ -568,6 +574,80 @@ def _pruefe_berechnet(d):
     return d
 
 
+def pruefe_rechnung(r, vorgabe_winkel="grad"):
+    """Variablen, Wertesaetze und Winkelmodus einer Aufgabe -> normiert (leeres dict ohne Variablen)."""
+    if not r:
+        return {}
+    if not isinstance(r, dict):
+        raise FragenFehler("Ungültige Variablen.")
+    variablen = r.get("variablen") or []
+    if not isinstance(variablen, list) or len(variablen) > 20:
+        raise FragenFehler("Höchstens 20 Variablen.")
+    aus, namen = [], set()
+    for v in variablen:
+        name = str((v or {}).get("name") or "").strip().strip("{}")
+        if not formel.VARIABLE.match(name):
+            raise FragenFehler("Variablen heißen wie in Moodle: Buchstaben, Ziffern und _, zuerst ein Buchstabe (z. B. ur, U1, R_v)."
+                               + (" „%s“ geht nicht." % name if name else ""))
+        if name in formel.RESERVIERT:
+            raise FragenFehler("„%s“ ist eine Funktion und kann keine Variable sein." % name)
+        if name in namen:
+            raise FragenFehler("Die Variable „%s“ steht doppelt in der Liste." % name)
+        namen.add(name)
+        von = _zahl(v.get("von"), "den Anfang des Bereichs von " + name, -1e12, 1e12)
+        bis = _zahl(v.get("bis"), "das Ende des Bereichs von " + name, -1e12, 1e12)
+        if bis < von:
+            raise FragenFehler("Bei %s ist „bis“ kleiner als „von“." % name)
+        aus.append({"name": name, "von": von, "bis": bis, "stellen": int(_zahl(v.get("stellen", 0), "die Nachkommastellen", 0, 10))})
+    if not aus:
+        return {}
+    saetze = r.get("saetze") or []
+    if not isinstance(saetze, list) or not 1 <= len(saetze) <= 100:
+        raise FragenFehler("Bitte 1 bis 100 Wertesätze erzeugen.")
+    neu = []
+    for nr, satz in enumerate(saetze, 1):
+        if not isinstance(satz, dict):
+            raise FragenFehler("Ungültiger Wertesatz.")
+        neu.append({v["name"]: _zahl(satz.get(v["name"]), "den Wert von %s in Wertesatz %d" % (v["name"], nr), -1e15, 1e15) for v in aus})
+    winkel = r.get("winkel") if r.get("winkel") in (formel.GRAD, formel.BOGEN) else vorgabe_winkel
+    return {"variablen": aus, "saetze": neu, "winkel": winkel}
+
+
+def pruefe_berechnet(d, rechnung, bekannte):
+    """Berechnete Teilaufgabe (mehrzeilige Rechnung) pruefen. bekannte: [(name, baum)] frueherer Teile, wird ergaenzt.
+    Rechnet alle Wertesaetze durch: Division durch 0 usw. faellt so vor dem Export auf."""
+    zeilen = d.get("zeilen")
+    if not isinstance(zeilen, list) or not zeilen:
+        raise FragenFehler("Bitte die Rechnung eingeben.")
+    if len(zeilen) > 30:
+        raise FragenFehler("Höchstens 30 Zeilen je Rechnung.")
+    if not rechnung:
+        raise FragenFehler("Bitte mindestens eine Variable anlegen (z. B. ur von 1 bis 10).")
+    vnamen = [v["name"] for v in rechnung["variablen"]]
+    try:
+        baeume = formel.zeilen_lesen(zeilen, [n for n, _ in bekannte], vnamen)
+    except formel.FormelFehler as f:
+        raise FragenFehler(str(f))
+    alle = bekannte + baeume
+    letzte = baeume[-1]
+    if "{" not in formel.moodle(letzte[1], dict(alle), rechnung["winkel"]):
+        raise FragenFehler("Das Ergebnis hängt von keiner Variable ab. Dafür bitte eine numerische Frage nehmen.")
+    for nr, satz in enumerate(rechnung["saetze"], 1):
+        env, fehler = formel.kette(alle, satz, rechnung["winkel"])
+        if letzte[0] in fehler:
+            raise FragenFehler("Wertesatz %d: %s" % (nr, fehler[letzte[0]]))
+    bekannte.extend(baeume)
+    stellenart = d.get("stellenart") if d.get("stellenart") in ("signifikant", "nachkomma") else "signifikant"
+    aus = {"zeilen": [{"name": str(z.get("name")).strip(), "formel": str(z.get("formel") or "").strip()[:500],
+                       "einheit": str(z.get("einheit") or "").strip()[:20]} for z in zeilen],
+           "toleranz": _zahl(d.get("toleranz") if d.get("toleranz") not in (None, "") else 1, "die Toleranz", 0, 1e9),
+           "toleranzart": "absolut" if d.get("toleranzart") == "absolut" else "relativ",
+           "stellen": int(_zahl(d.get("stellen", 4), "die Stellen", 0 if stellenart == "nachkomma" else 1, 10)),
+           "stellenart": stellenart}
+    aus.update(_einheit_optionen(d, _einheiten(d.get("einheiten") or [])))
+    return aus
+
+
 def aufgabe_speichern(con, konto, daten, aid=None):
     """Aufgabe mit Teilaufgaben anlegen oder aendern. Teile mit id werden geaendert, ohne id neu angelegt, fehlende
     geloescht. Berechnete und aus Moodle uebernommene Teile behalten ihre Daten (nur Text und Punkte aenderbar)."""
@@ -594,6 +674,8 @@ def aufgabe_speichern(con, konto, daten, aid=None):
     if not teile_ein and not text:
         raise FragenFehler("Bitte einen Text oder eine Teilaufgabe eingeben.")
     alte_teile = {} if aid is None else {z["id"]: z for z in con.execute("SELECT * FROM aufgabe_teil WHERE aufgabe_id = ?", (aid,))}
+    rechnung = pruefe_rechnung(daten.get("rechnung"), vorgaben(con, lid)["winkel"])
+    bekannte, mit_rechnung = [], False
     teile = []
     for nr, t in enumerate(teile_ein, 1):
         tid = _id(t.get("id"))
@@ -609,7 +691,15 @@ def aufgabe_speichern(con, konto, daten, aid=None):
             d = _pruefe_numerisch(d)
         elif typ == "freitext":
             d = _pruefe_freitext(d, bild_ok)
+        elif typ == "berechnet" and "zeilen" in d:
+            try:
+                d = pruefe_berechnet(d, rechnung, bekannte)
+            except FragenFehler as f:
+                raise FragenFehler(("Teilaufgabe %s: " % chr(64 + nr) if len(teile_ein) > 1 else "") + str(f))
+            mit_rechnung = True
         elif typ in ("berechnet", "roh"):
+            if tid is None:
+                raise FragenFehler("Bitte die Rechnung eingeben.")
             d = json.loads(alte_teile[tid]["daten"])
         teiltext = bereinigen(t.get("text") or "", bild_ok)
         if not teiltext and typ != "roh":
@@ -620,13 +710,14 @@ def aufgabe_speichern(con, konto, daten, aid=None):
                       "abzug": _zahl(t.get("abzug", 0), "den Abzug", 0, 1),
                       "feedback": bereinigen(t.get("feedback") or "", bild_ok), "daten": d})
     jetzt = db.jetzt()
+    rechnung_text = json.dumps(rechnung, ensure_ascii=False) if mit_rechnung else ""
     if aid is None:
         reihe = con.execute("SELECT COALESCE(MAX(reihenfolge), 0) + 1 FROM aufgabe WHERE kategorie_id = ?", (kid,)).fetchone()[0]
-        aid = con.execute("INSERT INTO aufgabe (kategorie_id, name, text, bauart, reihenfolge, besitzer_id, erstellt, geaendert) "
-                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (kid, name, text, bauart, reihe, lid, jetzt, jetzt)).lastrowid
+        aid = con.execute("INSERT INTO aufgabe (kategorie_id, name, text, bauart, reihenfolge, besitzer_id, erstellt, geaendert, rechnung) "
+                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (kid, name, text, bauart, reihe, lid, jetzt, jetzt, rechnung_text)).lastrowid
     else:
-        con.execute("UPDATE aufgabe SET kategorie_id = ?, name = ?, text = ?, bauart = ?, geaendert = ? WHERE id = ?",
-                    (kid, name, text, bauart, jetzt, aid))
+        con.execute("UPDATE aufgabe SET kategorie_id = ?, name = ?, text = ?, bauart = ?, geaendert = ?, rechnung = ? WHERE id = ?",
+                    (kid, name, text, bauart, jetzt, rechnung_text, aid))
     _teile_schreiben(con, lid, aid, text, teile, alte_teile)
     return aid
 
@@ -680,9 +771,9 @@ def aufgabe_kopieren(con, konto, aid, kategorie_id=None):
     jetzt = db.jetzt()
     name = a["name"] if a["besitzer_id"] != konto["id"] or kid != a["kategorie_id"] else a["name"] + " (Kopie)"
     reihe = con.execute("SELECT COALESCE(MAX(reihenfolge), 0) + 1 FROM aufgabe WHERE kategorie_id = ?", (kid,)).fetchone()[0]
-    neu = con.execute("INSERT INTO aufgabe (kategorie_id, name, text, bauart, reihenfolge, quelle, besitzer_id, erstellt, geaendert) "
-                      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (kid, name, a["text"], a["bauart"], reihe, "kopie:%d" % aid, konto["id"],
-                                                             jetzt, jetzt)).lastrowid
+    neu = con.execute("INSERT INTO aufgabe (kategorie_id, name, text, bauart, reihenfolge, quelle, besitzer_id, erstellt, geaendert, "
+                      "rechnung) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (kid, name, a["text"], a["bauart"], reihe, "kopie:%d" % aid,
+                                                                         konto["id"], jetzt, jetzt, a["rechnung"])).lastrowid
     teile = []
     for z in con.execute("SELECT * FROM aufgabe_teil WHERE aufgabe_id = ? ORDER BY reihenfolge, id", (aid,)):
         teile.append({"id": None, "typ": z["typ"], "name": z["name"], "text": z["text"], "punkte": z["punkte"], "abzug": z["abzug"],

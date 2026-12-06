@@ -1,4 +1,4 @@
-"""Fragensammlung (0.34.0): Bereinigen, Aufgaben mit Teilaufgaben und Bildern, Rechte, Moodle-XML einlesen und ausgeben.
+"""Fragensammlung (0.34.0, berechnet 0.35.0): Bereinigen, Aufgaben mit Teilaufgaben und Bildern, Rechte, Moodle-XML einlesen und ausgeben.
 Die Beispieldatei ist ausgedacht (keine echten Fragen)."""
 import base64
 import json
@@ -277,6 +277,126 @@ class MoodleXml(Basis):
         with db.transaktion(self.con):
             r = fragen_moodle.einlesen(self.con, self.k, ohne, self.bs, self.lf9)
         self.assertEqual(r["aufgaben"], 4)
+
+
+
+class Berechnet(Basis):
+    """Berechnete Teilaufgaben mit mehrzeiliger Rechnung, gemeinsamen Variablen und Wertesaetzen (0.35.0)."""
+
+    def aufgabe(self, **mehr):
+        rechnung = {"variablen": [{"name": "ub", "von": 12, "bis": 24, "stellen": 0}, {"name": "p", "von": 10, "bis": 40, "stellen": 1}],
+                    "saetze": [{"ub": 24, "p": 24.0}, {"ub": 12, "p": 18.5}, {"ub": 18, "p": 30}], "winkel": "grad"}
+        daten = {"kategorie_id": self.kategorie("Transistor"), "name": "Heizung", "text": "<p>Heizung mit {p} W an {ub} V.</p>",
+                 "rechnung": rechnung, "teile": [
+                     {"typ": "berechnet", "text": "<p>Strom?</p>", "punkte": 2, "daten": {
+                         "zeilen": [{"name": "I_C", "formel": "p/ub", "einheit": "A"}], "toleranz": 1, "toleranzart": "relativ",
+                         "stellen": 4, "stellenart": "signifikant", "einheiten": [{"name": "A", "faktor": 1}, {"name": "mA", "faktor": 1000}],
+                         "anzeige": "auswahl", "einheit_abzug": 0.1}},
+                     {"typ": "freitext", "text": "<p>Warum?</p>", "punkte": 1, "daten": {"bewertungshinweis": "", "vorlage": ""}},
+                     {"typ": "berechnet", "text": "<p>Basisstrom bei B = 150?</p>", "punkte": 3, "daten": {
+                         "zeilen": [{"name": "I_B", "formel": "I_C/150", "einheit": "A"}, {"name": "I_Bue", "formel": "3·I_B"}],
+                         "toleranz": 0.01, "toleranzart": "absolut", "stellen": 3, "stellenart": "nachkomma"}}]}
+        daten.update(mehr)
+        with db.transaktion(self.con):
+            return fragen.aufgabe_speichern(self.con, self.k, daten)
+
+    def test_speichern_und_pruefen(self):
+        aid = self.aufgabe()
+        a = fragen.aufgabe_holen(self.con, self.k, aid)
+        self.assertEqual([v["name"] for v in a["rechnung"]["variablen"]], ["ub", "p"])
+        self.assertEqual(a["teile"][2]["daten"]["zeilen"][1], {"name": "I_Bue", "formel": "3·I_B", "einheit": ""})
+        self.assertEqual(a["teile"][0]["daten"]["einheiten"][1]["name"], "mA")
+        self.assertEqual(fragen.aufgaben(self.con, self.k, a["kategorie_id"])[0]["typen"], ["berechnet", "freitext", "berechnet"])
+        # Kopie behaelt die Rechnung
+        with db.transaktion(self.con):
+            neu = fragen.aufgabe_kopieren(self.con, self.r, aid)
+        self.assertEqual(fragen.aufgabe_holen(self.con, self.r, neu)["rechnung"], a["rechnung"])
+        fehler = (
+            ({"teile": [{"typ": "berechnet", "text": "x", "daten": {"zeilen": [{"name": "E", "formel": "1/(ub-12)"}]}}]}, "Wertesatz 2: Division durch 0"),
+            ({"teile": [{"typ": "berechnet", "text": "x", "daten": {"zeilen": [{"name": "E", "formel": "ub·R"}]}}]}, "weder Variable"),
+            ({"teile": [{"typ": "berechnet", "text": "x", "daten": {"zeilen": [{"name": "E", "formel": "2·3"}]}}]}, "keiner Variable"),
+            ({"teile": [{"typ": "berechnet", "text": "x", "daten": {"zeilen": [{"name": "ub", "formel": "p"}]}}]}, "schon eine Variable"),
+            ({"rechnung": None, "teile": [{"typ": "berechnet", "text": "x", "daten": {"zeilen": [{"name": "E", "formel": "2"}]}}]}, "Variable anlegen"),
+            ({"rechnung": {"variablen": [{"name": "1x", "von": 1, "bis": 2}], "saetze": [{}]}}, "Buchstaben"),
+            ({"rechnung": {"variablen": [{"name": "sin", "von": 1, "bis": 2}], "saetze": [{}]}}, "Funktion"),
+            ({"rechnung": {"variablen": [{"name": "x", "von": 3, "bis": 2}], "saetze": [{"x": 1}]}}, "kleiner"),
+            ({"rechnung": {"variablen": [{"name": "x", "von": 1, "bis": 2}], "saetze": []}}, "Wertesätze"),
+            ({"rechnung": {"variablen": [{"name": "x", "von": 1, "bis": 2}], "saetze": [{"y": 1}]}}, "Wert von x in Wertesatz 1"),
+        )
+        for mehr, teil in fehler:
+            with self.subTest(teil=teil), self.assertRaisesRegex(fragen.FragenFehler, teil):
+                self.aufgabe(**mehr)
+
+    def test_export_mit_geteilten_variablen_und_wieder_einlesen(self):
+        aid = self.aufgabe()
+        q = ET.fromstring(fragen_moodle.exportieren(self.con, [aid]).encode())
+        fr = [x for x in q.findall("question") if x.get("type") != "category"]
+        # Variablen im Ausgangstext: keine Beschreibung, der Text steht bei jeder Teilaufgabe
+        self.assertEqual([(x.get("type"), x.findtext("name/text")) for x in fr],
+                         [("calculated", "Heizung A"), ("essay", "Heizung B"), ("calculated", "Heizung C")])
+        a, c = fr[0], fr[2]
+        namen = [d.findtext("name/text") for d in a.findall("dataset_definitions/dataset_definition")]
+        self.assertTrue(all(n.split("_lk")[0] in ("ub", "p") and len(n.split("_lk")[1]) == 5 for n in namen), namen)
+        ub, p = sorted(namen, reverse=True)
+        self.assertEqual(a.findtext("answer/text"), "{%s}/{%s}" % (p, ub))
+        self.assertEqual(c.findtext("answer/text"), "3*(({%s}/{%s})/150)" % (p, ub))
+        self.assertIn("{%s} W an {%s} V" % (p, ub), a.findtext("questiontext/text"))
+        self.assertEqual({d.findtext("status/text") for x in (a, c) for d in x.findall("dataset_definitions/dataset_definition")}, {"shared"})
+        self.assertEqual((a.findtext("synchronize"), c.findtext("synchronize")), ("1", "1"))
+        def_p = [d for d in a.findall("dataset_definitions/dataset_definition") if d.findtext("name/text") == p][0]
+        self.assertEqual([i.findtext("value") for i in def_p.findall("dataset_items/dataset_item")], ["24", "18.5", "30"])
+        self.assertEqual((a.findtext("answer/tolerance"), a.findtext("answer/tolerancetype"), a.findtext("answer/correctanswerformat"),
+                          a.findtext("answer/correctanswerlength")), ("0.01", "1", "2", "4"))
+        self.assertEqual((c.findtext("answer/tolerance"), c.findtext("answer/tolerancetype"), c.findtext("answer/correctanswerformat")), ("0.01", "2", "1"))
+        self.assertEqual([u.findtext("unit_name") for u in a.findall("units/unit")], ["A", "mA"])
+        # wieder einlesen: eine Aufgabe mit Ausgangstext, Namen ohne Zusatz, eine gemeinsame Rechnung, Formeln als Zeilen
+        xml = fragen_moodle.exportieren(self.con, [aid])
+        with db.transaktion(self.con):
+            self.con.execute("DELETE FROM aufgabe")
+            r = fragen_moodle.einlesen(self.con, self.k, xml, self.bs)
+        self.assertEqual(r["aufgaben"], 1)
+        neu = fragen.aufgabe_holen(self.con, self.k, self.con.execute("SELECT id FROM aufgabe").fetchone()[0])
+        self.assertEqual((neu["name"], neu["text"], neu["bauart"]), ("Heizung", "<p>Heizung mit {p} W an {ub} V.</p>", "einzeln"))
+        self.assertEqual([t["text"] for t in neu["teile"]], ["<p>Strom?</p>", "<p>Warum?</p>", "<p>Basisstrom bei B = 150?</p>"])
+        self.assertEqual([v["name"] for v in neu["rechnung"]["variablen"]], ["ub", "p"])
+        self.assertEqual(neu["rechnung"]["saetze"][1], {"ub": 12, "p": 18.5})
+        self.assertEqual([t["daten"]["zeilen"][0]["formel"] for t in neu["teile"] if t["typ"] == "berechnet"], ["p/ub", "3·p/ub/150"])
+        self.assertEqual([t["daten"]["zeilen"][0]["name"] for t in neu["teile"] if t["typ"] == "berechnet"], ["Ergebnis_A", "Ergebnis_B"])
+
+    def test_export_einzeln_privat(self):
+        aid = self.aufgabe(text="", teile=[{"typ": "berechnet", "text": "<p>I bei {p} W?</p>", "punkte": 2, "daten": {
+            "zeilen": [{"name": "I", "formel": "p/ub"}], "toleranz": 1, "toleranzart": "relativ", "stellen": 4, "stellenart": "signifikant"}}])
+        q = ET.fromstring(fragen_moodle.exportieren(self.con, [aid]).encode())
+        calc = q.find("question[@type='calculated']")
+        self.assertEqual(calc.findtext("answer/text"), "{p}/{ub}")
+        self.assertEqual([d.findtext("status/text") + ":" + d.findtext("name/text") for d in calc.findall("dataset_definitions/dataset_definition")],
+                         ["private:ub", "private:p"])
+        self.assertEqual(calc.findtext("synchronize"), "0")
+
+    def test_import_unbekannte_formel_bleibt(self):
+        xml = XML.replace("{u}/{r}", "fmod({u},{r})")
+        with db.transaktion(self.con):
+            fragen_moodle.einlesen(self.con, self.k, xml, self.bs)
+        z = self.con.execute("SELECT a.rechnung, t.daten FROM aufgabe a JOIN aufgabe_teil t ON t.aufgabe_id = a.id WHERE a.name = 'Ohm'").fetchone()
+        self.assertEqual(z["rechnung"], "")
+        self.assertEqual(json.loads(z["daten"])["antworten"][0]["formel"], "fmod({u},{r})")
+        q = ET.fromstring(fragen_moodle.exportieren(self.con, [self.con.execute("SELECT id FROM aufgabe WHERE name = 'Ohm'").fetchone()[0]]).encode())
+        self.assertEqual(q.findtext("question[@type='calculated']/answer/text"), "fmod({u},{r})")
+
+    def test_import_wird_rechnung(self):
+        with db.transaktion(self.con):
+            fragen_moodle.einlesen(self.con, self.k, XML, self.bs)
+        aid = self.con.execute("SELECT id FROM aufgabe WHERE name = 'Ohm'").fetchone()[0]
+        a = fragen.aufgabe_holen(self.con, self.k, aid)
+        self.assertEqual(a["rechnung"]["saetze"], [{"u": 12, "r": 2.5}, {"u": 18, "r": 4}])
+        self.assertEqual(a["teile"][0]["daten"]["zeilen"], [{"name": "Ergebnis", "formel": "u/r", "einheit": ""}])
+        self.assertEqual((a["teile"][0]["daten"]["toleranz"], a["teile"][0]["daten"]["toleranzart"]), (1.0, "relativ"))
+        # bearbeiten wie im Editor: Zwischenergebnis davor
+        a["teile"][0]["daten"]["zeilen"] = [{"name": "G", "formel": "1/r"}, {"name": "Ergebnis", "formel": "u·G"}]
+        with db.transaktion(self.con):
+            fragen.aufgabe_speichern(self.con, self.k, a, aid)
+        q = ET.fromstring(fragen_moodle.exportieren(self.con, [aid]).encode())
+        self.assertEqual(q.findtext("question[@type='calculated']/answer/text"), "{u}*(1/{r})")
 
 
 if __name__ == "__main__":

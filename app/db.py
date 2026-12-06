@@ -781,6 +781,11 @@ MIGRATIONEN = [
         erstellt TEXT NOT NULL);
     CREATE INDEX aufgabe_bild_aufgabe ON aufgabe_bild (aufgabe_id)
     """,
+    # 32: Berechnete Fragen (0.35.0): Variablen mit Bereich und Nachkommastellen, Wertesaetze und Winkelmodus gelten
+    # fuer alle berechneten Teilaufgaben einer Aufgabe (JSON, leer = keine).
+    """
+    ALTER TABLE aufgabe ADD COLUMN rechnung TEXT NOT NULL DEFAULT ''
+    """,
 ]
 
 
