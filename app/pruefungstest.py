@@ -22,6 +22,7 @@ import html
 import html.parser
 import io
 import json
+import math
 import os
 import random
 import re
@@ -164,7 +165,9 @@ def holen(con, konto, pid):
         aus.append({"art": "aufgabe", "aufgabe_id": a["id"], "nr": nummern.get(i), "name": a["name"], "punkte": round(punkte, 4),
                     "kategorie": " › ".join(fragen.kategorie_pfad(con, a["kategorie_id"])), "kategorie_id": a["kategorie_id"],
                     "vorschau": fragen.nur_text(a["text"] or (a["teile"][0]["text"] if a["teile"] else ""))[:160],
-                    "antwort": e.get("antwort") or {}, "saetze": _saetze(a),
+                    "antwort": e.get("antwort") or {}, "saetze": _saetze(a), "werte": e.get("werte") or {},
+                    "variablen": [{"name": v["name"], "stellen": v.get("stellen", 2), "satz": _werte(a, druck["satz"] - 1)[0].get(v["name"])}
+                                  for v in a["rechnung"].get("variablen") or []],
                     "teile": [{"id": x["id"], "typ": x["typ"], "typname": fragen.TYPEN.get(x["typ"], x["typ"]), "punkte": x["punkte"],
                                "buchstabe": buchstabe(j) if len(a["teile"]) > 1 else ""} for j, x in enumerate(a["teile"], 1)]})
     lf = con.execute("SELECT lernfeld_id FROM pruefung WHERE id = ?", (pid,)).fetchone()[0]
@@ -233,7 +236,11 @@ def speichern(con, konto, pid, daten):
             for k, v in (e.get("antwort") or {}).items():
                 if str(k) in teil_ids and ANTWORT.match(str(v)) and v != "standard":
                     antwort[str(k)] = v
-            eintraege.append({"art": "aufgabe", "aufgabe_id": aid, "antwort": antwort})
+            eintrag = {"art": "aufgabe", "aufgabe_id": aid, "antwort": antwort}
+            werte = _eigene_werte(a, e.get("werte"))
+            if werte:
+                eintrag["werte"] = werte
+            eintraege.append(eintrag)
         t["eintraege"] = eintraege
     if "schlagwort" in daten:
         sw = re.sub(r"\s+", " ", str(daten.get("schlagwort") or "")).strip()[:60]
@@ -250,6 +257,32 @@ def speichern(con, konto, pid, daten):
     if p["erfassung"] == "aufgaben" and p["stand"] != "ausgewertet" and t.get("eintraege"):
         return struktur_uebernehmen(con, konto, pid, still=True)
     return False
+
+
+def _eigene_werte(a, roh):
+    """Eigene Werte fuer den Papiertest pruefen: {variable: zahl} fuer alle Variablen der Aufgabe, oder {} (Wertesatz)."""
+    if not roh:
+        return {}
+    namen = [v["name"] for v in a["rechnung"].get("variablen") or []]
+    if not isinstance(roh, dict) or not namen:
+        raise TestFehler("„%s“ hat keine Variablen für eigene Werte." % a["name"])
+    werte = {}
+    for n in namen:
+        x = roh.get(n)
+        if x in (None, ""):
+            raise TestFehler("„%s“: Bitte einen Wert für %s eintragen." % (a["name"], n))
+        try:
+            x = float(str(x).replace(",", ".").replace(" ", ""))
+        except ValueError:
+            raise TestFehler("„%s“: „%s“ ist keine Zahl (%s)." % (a["name"], roh.get(n), n))
+        if not math.isfinite(x):
+            raise TestFehler("„%s“: Ungültiger Wert für %s." % (a["name"], n))
+        werte[n] = x
+    _, fehler, _ = _rechnen(a, werte)
+    if fehler:
+        name, text = next(iter(fehler.items()))
+        raise TestFehler("„%s“ mit diesen Werten: %s (%s)." % (a["name"], text.rstrip("."), name))
+    return werte
 
 
 def _kriterien(t, aufgaben, eintraege):
@@ -369,8 +402,11 @@ def moodle_xml(con, konto, pid):
 
 # --- Werte, Reihenfolge, Loesungen ---
 
-def _werte(a, index):
-    """(werte, texte) des Wertesatzes index (wird zyklisch genommen) fuer die Variablen der Aufgabe."""
+def _werte(a, index, eigene=None):
+    """(werte, texte) des Wertesatzes index (wird zyklisch genommen) fuer die Variablen der Aufgabe; eigene Werte
+    (aus dem Test) gehen vor."""
+    if eigene:
+        return dict(eigene), {n: formel.zahl_text(x) for n, x in eigene.items()}
     werte, texte = {}, {}
     r = a["rechnung"]
     if r.get("saetze"):

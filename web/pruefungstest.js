@@ -21,16 +21,46 @@ const PruefungsTest = (() => {
     return ort;
   }
 
+  async function uebernehmen(t, neuZeichnen = true) {
+    T = t;
+    if (t.struktur_geaendert && strukturGeaendert) { await strukturGeaendert(); return; }
+    if (neuZeichnen) zeichnen();
+  }
+
   async function speichern(daten, neuZeichnen = true) {
     try {
-      const t = await L.api('POST', '/api/pruefung/' + P.id + '/test', daten);
-      T = t;
-      if (t.struktur_geaendert && strukturGeaendert) { await strukturGeaendert(); return; }
-      if (neuZeichnen) zeichnen();
+      await uebernehmen(await L.api('POST', '/api/pruefung/' + P.id + '/test', daten), neuZeichnen);
     } catch (e) { L.meldung(e.message, true); }
   }
 
-  const eintraegeDaten = liste => liste.map(e => e.art === 'thema' ? { art: 'thema', text: e.text } : { art: 'aufgabe', aufgabe_id: e.aufgabe_id, antwort: e.antwort });
+  const eintraegeDaten = liste => liste.map(e => e.art === 'thema' ? { art: 'thema', text: e.text }
+    : Object.assign({ art: 'aufgabe', aufgabe_id: e.aufgabe_id, antwort: e.antwort }, e.werte && Object.keys(e.werte).length ? { werte: e.werte } : {}));
+  const zahlKomma = x => (x === null || x === undefined ? '' : String(x).replace('.', ','));
+
+  // Eigene Werte statt Wertesatz (nur Papiertest): alle Variablen der Aufgabe, vorbelegt mit dem gewaehlten Satz
+  async function werteDialog(i) {
+    const e = T.eintraege[i];
+    const eigen = Object.keys(e.werte || {}).length > 0;
+    const felder = e.variablen.map(v => el('input', { type: 'text', inputmode: 'decimal', class: 'fr-zahl', 'aria-label': v.name,
+      value: zahlKomma(eigen ? e.werte[v.name] : v.satz) }));
+    // Fehler (z. B. Division durch 0 mit diesen Werten) bleiben im Dialog stehen
+    const senden = werte => {
+      const liste = T.eintraege.slice();
+      liste[i] = Object.assign({}, e, { werte });
+      return L.api('POST', '/api/pruefung/' + P.id + '/test', { eintraege: eintraegeDaten(liste) });
+    };
+    const r = await L.dialog({ titel: 'Werte für „' + e.name + '“',
+      inhalt: el('div', { class: 'stapel' },
+        el('p', { class: 'leise klein', text: 'Eigene Werte gelten für den Papiertest in allen Gruppen und auf allen Blättern je Schüler. Die Lösung rechnet mit genau diesen Werten. Für Moodle bleiben die Wertesätze.' }),
+        el('div', { class: 'pt-werte' }, e.variablen.map((v, k) => L.feld('{' + v.name + '}', felder[k])))),
+      weitere: eigen ? [{ text: 'Wertesatz nehmen', speichern: () => senden({}) }] : [],
+      speichern: () => {
+        const w = {};
+        e.variablen.forEach((v, k) => { w[v.name] = felder[k].value.trim(); });
+        return senden(w);
+      } });
+    if (r) await uebernehmen(r);
+  }
 
   function verschieben(i, d) {
     const liste = T.eintraege.slice();
@@ -133,7 +163,10 @@ const PruefungsTest = (() => {
       el('span', { class: 'pt-nr', text: e.nr ? String(e.nr) : '–' }),
       el('div', { class: 'pt-rumpf stapel eng' },
         el('div', { class: 'zeile' }, el('button', { type: 'button', class: 'link', onclick: () => Fragen.oeffnen(e.aufgabe_id, neuLaden) }, el('b', { text: e.name })),
-          el('span', { class: 'leise klein', text: fmt(e.punkte) + ' P.' + (e.saetze ? ' · ' + e.saetze + ' Wertesätze' : '') })),
+          el('span', { class: 'leise klein', text: fmt(e.punkte) + ' P.' + (e.saetze ? ' · ' + e.saetze + ' Wertesätze' : '') }),
+          e.variablen && e.variablen.length ? el('button', { type: 'button', class: 'chip klein' + (Object.keys(e.werte || {}).length ? ' blau' : ''),
+            title: 'Werte im Papiertest', onclick: () => werteDialog(i) },
+          Object.keys(e.werte || {}).length ? 'eigene Werte: ' + e.variablen.map(v => v.name + ' = ' + zahlKomma(e.werte[v.name])).join(', ') : 'Werte: Wertesatz') : null),
         el('span', { class: 'leise klein', text: e.kategorie + (e.vorschau ? ' · ' + e.vorschau : '') }), teile),
       el('button', { type: 'button', class: 'fr-mini', title: 'Aus dem Test nehmen', 'aria-label': e.name + ' aus dem Test nehmen', onclick: () => entfernen(i) }, L.symbol('muell')));
   }
