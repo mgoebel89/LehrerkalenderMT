@@ -131,11 +131,12 @@ def konfig(con, lid, daten_dir):
 
 def konfig_oeffentlich(con, lid, daten_dir):
     """Fuer die Oberflaeche: alles ausser dem Token."""
+    wg = {"erlaubt": tunnel.erlaubt(con), "vorhanden": tunnel.vorhanden()}
     try:
         k = konfig(con, lid, daten_dir)
     except PaperlessFehler as f:
-        return {"verbunden": False, "fehler": str(f)}
-    wg = {"erlaubt": tunnel.erlaubt(con), "vorhanden": tunnel.vorhanden()}
+        # nicht lesbar (z. B. nach dem Umzug per Sicherung): zum Neu-Verbinden auch den Weg ueber WireGuard anbieten
+        return {"verbunden": False, "fehler": str(f), "wireguard": wg}
     if not k:
         return {"verbunden": False, "wireguard": wg}
     if k["wg"]:
