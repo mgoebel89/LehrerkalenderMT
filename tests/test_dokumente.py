@@ -16,7 +16,7 @@ try:
 except ImportError:
     cryptography = None
 
-from app import db, konten, paperless, server, vpn
+from app import db, konten, paperless, server, tunnel, vpn
 import paperless_attrappe as attrappe
 
 
@@ -73,6 +73,10 @@ class Dokumente(unittest.TestCase):
             o = paperless.konfig_oeffentlich(self.con, self.lid, andere)
             self.assertFalse(o["verbunden"])
             self.assertIn("neu verbinden", o["fehler"])
+            self.assertFalse(o["wireguard"]["erlaubt"])
+            with db.transaktion(self.con):                                 # erlaubt der Admin WireGuard, gibt es
+                tunnel.erlauben(self.con, True)                            # den Weg auch beim Neu-Verbinden
+            self.assertTrue(paperless.konfig_oeffentlich(self.con, self.lid, andere)["wireguard"]["erlaubt"])
         finally:
             shutil.rmtree(andere, ignore_errors=True)
         self.assertFalse(paperless.verbunden(self.con, self.b["id"]))
