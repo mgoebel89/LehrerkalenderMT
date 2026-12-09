@@ -40,6 +40,11 @@
 # Verbindungen, die ueber wg0 hereinkamen (Markierung 0x7464, Tabelle 7464). Die Firewall (deploy/firewall.nft) laesst
 # auf wg0 nur HTTPS (443) herein.
 set -euo pipefail
+# im Internet (install.sh --internet) gibt es kein VPN fuer den Container; Paperless im Heimnetz: WireGuard je Lehrkraft
+if grep -qs '^LEHRERKALENDER_PROXY=.' /etc/lehrerkalender/betrieb.env && [ "${1:-}" != status ]; then
+  echo "Im Betrieb im Internet gibt es kein VPN fuer den Container (Paperless im Heimnetz: WireGuard je Lehrkraft)."
+  exit 1
+fi
 WG=/etc/wireguard
 CONF=$WG/wg0.conf
 SCHLUESSEL=$WG/lehrerkalender.key

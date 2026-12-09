@@ -160,7 +160,7 @@ class UbServer(unittest.TestCase):
         self.server = server.HTTPServer(("127.0.0.1", 0), server.Handler, db.pfad(self.ordner))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.cookie = None
-        server.SPERRE.rechner.clear()
+        server.sperren_zuruecksetzen()
 
     def tearDown(self):
         self.server.shutdown()

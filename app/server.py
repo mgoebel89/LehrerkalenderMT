@@ -2,13 +2,21 @@
 nach HTTPS um (Bauweise wie TrackingDRS und Lernbuero MT).
 
 Ohne Zertifikat (oder mit LEHRERKALENDER_OHNE_TLS=1 zum lokalen Testen) laeuft die ganze Seite ueber HTTP.
+
+Betrieb im Internet (LEHRERKALENDER_PROXY gesetzt, wie TrackingDRS ab 0.16.0): Ein Proxy (z.B. Nginx Proxy Manager)
+macht HTTPS mit Let's-Encrypt-Zertifikat und reicht alles per HTTP an LEHRERKALENDER_HTTP_PORT weiter. Dann gilt: nur
+der Proxy (und 127.0.0.1) darf anfragen, die Adresse des Besuchers kommt aus X-Forwarded-For, Cookies sind immer
+Secure, kein eigenes Zertifikat, kein Container-VPN, und Lehrkraefte brauchen den zweiten Faktor.
+
 Umgebungsvariablen: LEHRERKALENDER_DATEN, LEHRERKALENDER_TLS_DIR, LEHRERKALENDER_HTTPS_PORT, LEHRERKALENDER_HTTP_PORT,
-LEHRERKALENDER_BIND, LEHRERKALENDER_OHNE_TLS.
+LEHRERKALENDER_BIND, LEHRERKALENDER_OHNE_TLS, LEHRERKALENDER_PROXY (Adressen des Proxys, durch Komma getrennt),
+LEHRERKALENDER_DOMAIN (z.B. kalender.example.de), LEHRERKALENDER_2FA (pflicht: zweiten Faktor auch ohne Proxy verlangen).
 
 Alle Aenderungen laufen ueber POST mit JSON und dem Kopf X-Lehrerkalender: 1 (Schutz vor fremden Formularen).
 """
 import datetime
 import html
+import ipaddress
 import json
 import mimetypes
 import os
@@ -21,7 +29,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, abos, abwesenheiten, beobachtungen, db, exporte, formulare, fotoimport, fotos, formel, fragen, fragen_moodle, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, pruefungstest, qr, schuelerliste, schule, stundenplan, totp, updates, vpn, wiederherstellung
+from . import VERSION, abos, abwesenheiten, beobachtungen, db, exporte, formulare, fotoimport, fotos, formel, fragen, fragen_moodle, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, pruefungstest, qr, schuelerliste, schule, stundenplan, totp, tunnel, updates, vpn, wiederherstellung
 
 BASIS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(BASIS, "web")
@@ -31,6 +39,9 @@ HTTPS_PORT = int(os.environ.get("LEHRERKALENDER_HTTPS_PORT", "443"))
 HTTP_PORT = int(os.environ.get("LEHRERKALENDER_HTTP_PORT", "80"))
 BIND = os.environ.get("LEHRERKALENDER_BIND", "0.0.0.0")
 OHNE_TLS = os.environ.get("LEHRERKALENDER_OHNE_TLS") == "1"
+PROXY = tuple(a.strip() for a in os.environ.get("LEHRERKALENDER_PROXY", "").split(",") if a.strip())
+DOMAIN = os.environ.get("LEHRERKALENDER_DOMAIN", "").strip().lower()
+ZWEI_FAKTOR_PFLICHT = os.environ.get("LEHRERKALENDER_2FA") == "pflicht"
 
 COOKIE = "lkmt"
 KOPF = "X-Lehrerkalender"
@@ -44,7 +55,29 @@ STATISCH = re.compile(r"/static/([a-z0-9_-]+\.(css|js|svg|png|ico))")
 CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 
-SPERRE = konten.Sperre()            # Passwort-, Code- und Einladungs-Raten
+# Sperren gegen Raten. Aus einer Schule kommen alle Geraete mit derselben Adresse (im Internet sieht der Server nur die
+# Adresse des Schulanschlusses): Passwort und Code bremsen deshalb je Adresse UND Konto, damit Tippfehler einer
+# Lehrkraft nicht alle anderen aussperren. ADRESSE bremst erst bei vielen Fehlern (jemand probiert viele Kuerzel),
+# CODE je Konto unabhaengig von der Adresse (der zweite Faktor hat nur 6 Ziffern).
+SPERRE = konten.Sperre()                                    # Einrichtungs- und Einladungscodes (je Adresse)
+KONTO_SPERRE = konten.Sperre()                              # (Adresse, Kuerzel) bzw. (Adresse, Konto-Nr.)
+ADRESS_SPERRE = konten.Sperre(grenze=konten.FEHLVERSUCHE_ADRESSE)
+CODE_SPERRE = konten.Sperre(grenze=konten.FEHLVERSUCHE_CODE)   # Konto-Nr.: zweiter Faktor, von ueberall
+
+
+def sperren_zuruecksetzen():
+    """Alle Sperren leeren (Tests, Konsole)."""
+    for sperre in (SPERRE, KONTO_SPERRE, ADRESS_SPERRE, CODE_SPERRE):
+        sperre.rechner.clear()
+
+
+def im_internet():
+    """Betrieb hinter einem Proxy im Internet (LEHRERKALENDER_PROXY)."""
+    return bool(PROXY)
+
+
+def zwei_faktor_pflicht():
+    return ZWEI_FAKTOR_PFLICHT or im_internet()
 
 
 class Fehler(Exception):
@@ -78,6 +111,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", CSP)
+        if im_internet():
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
         for name, wert in extra:
             self.send_header(name, wert)
         self.end_headers()
@@ -177,18 +212,32 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def cookie_setzen(self, wert, max_age):
-        sicher = "; Secure" if getattr(self.server, "ist_tls", False) else ""
+        sicher = "; Secure" if self.ueber_https() else ""
         return ("Set-Cookie", "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d%s" % (COOKIE, wert, max_age, sicher))
 
+    def ueber_https(self):
+        return getattr(self.server, "ist_tls", False) or im_internet()
+
     def adresse(self):
-        return self.client_address[0]
+        """Adresse des Besuchers. Hinter dem Proxy: der letzte Eintrag in X-Forwarded-For (den setzt der Proxy selbst;
+        weiter links stehende kann der Besucher faelschen). Anderen Absendern wird der Kopf nicht geglaubt."""
+        direkt = self.client_address[0]
+        if direkt in PROXY:
+            weiter = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+            try:
+                return str(ipaddress.ip_address(weiter))
+            except ValueError:
+                pass
+        return direkt
 
     def host(self):
         host = (self.headers.get("Host") or "").strip()
         host = host[1:host.index("]")] if host.startswith("[") and "]" in host else host.split(":")[0]
         return host if re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host) else socket.gethostname()
 
-    def konto(self, con, pflicht=True, vorlaeufig_ok=False):
+    def konto(self, con, pflicht=True, vorlaeufig_ok=False, einrichten_ok=False):
+        """Angemeldete Lehrkraft. vorlaeufig_ok: auch mit vorlaeufigem Passwort; einrichten_ok: auch ohne den verlangten
+        zweiten Faktor (nur, um ihn einzurichten)."""
         k = konten.sitzung_pruefen(con, self.cookie())
         if k is None:
             if pflicht:
@@ -196,12 +245,16 @@ class Handler(BaseHTTPRequestHandler):
             return None
         if k["pw_vorlaeufig"] and not vorlaeufig_ok:
             raise Fehler(403, "Bitte zuerst ein eigenes Passwort festlegen.")
+        if zwei_faktor_pflicht() and not k["zweiter_faktor"] and not einrichten_ok:
+            raise Fehler(403, "Bitte zuerst den zweiten Faktor einrichten (Einstellungen › Konto).")
         return k
 
-    def gebremst(self):
-        wartezeit = SPERRE.wartezeit(self.adresse())
-        if wartezeit:
-            raise Fehler(429, "Zu viele Fehlversuche. Bitte %d Sekunden warten." % wartezeit)
+    def gebremst(self, *paare):
+        """429, solange eine der Sperren greift. Ohne Angaben: SPERRE je Adresse."""
+        for sperre, schluessel in paare or ((SPERRE, self.adresse()),):
+            wartezeit = sperre.wartezeit(schluessel)
+            if wartezeit:
+                raise Fehler(429, "Zu viele Fehlversuche. Bitte %d Sekunden warten." % wartezeit)
 
     # --- Verteilung ---
 
@@ -227,6 +280,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _verteilen(self, methode):
         pfad = urllib.parse.urlsplit(self.path).path
+        if im_internet() and self.client_address[0] not in PROXY + ("127.0.0.1", "::1"):
+            # nur ueber den Proxy (die Firewall sperrt das schon; das hier gilt, falls sie fehlt)
+            self.close_connection = True
+            return self.antwort(403, {"fehler": "Bitte über https://%s aufrufen." % (DOMAIN or "die Adresse des Lehrerkalenders")})
         if self.nur_umleiten and pfad != "/ca.crt":
             try:
                 return self.zu_https(methode)
@@ -286,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
         treffer = STATISCH.fullmatch(pfad)
         if treffer:
             return self.datei(os.path.join(WEB_DIR, treffer.group(1)))
-        if pfad == "/ca.crt":
+        if pfad == "/ca.crt" and not im_internet():   # im Internet gilt das Zertifikat des Proxys
             return self.datei(os.path.join(TLS_DIR, "ca.crt"), "application/x-x509-ca-cert")
         raise Fehler(404, "Nicht gefunden.")
 
@@ -314,30 +371,43 @@ def api_einrichtung(h, con, daten):
     h.antwort(200, {"konto": konto}, extra=[h.cookie_setzen(wert, konten.SITZUNG_S)])
 
 
+def _fehlversuch(*paare):
+    """Zaehlt einen Fehlversuch bei allen Sperren. Rueckgabe: laengste jetzt beginnende Sperre in s."""
+    return max(sperre.fehlversuch(schluessel) for sperre, schluessel in paare)
+
+
 def api_anmelden(h, con, daten):
-    h.gebremst()
+    adresse = h.adresse()
+    paare = ((ADRESS_SPERRE, adresse), (KONTO_SPERRE, (adresse, (daten.get("kuerzel") or "").strip().lower()[:32])))
+    h.gebremst(*paare)
     try:
         wert, konto, zwischen = konten.anmelden(con, daten.get("kuerzel"), daten.get("passwort"))
     except konten.KontoFehler:
-        dauer = SPERRE.fehlversuch(h.adresse())
-        print("Anmeldung fehlgeschlagen: %s von %s%s" % ((daten.get("kuerzel") or "")[:12], h.adresse(),
+        dauer = _fehlversuch(*paare)
+        print("Anmeldung fehlgeschlagen: %s von %s%s" % ((daten.get("kuerzel") or "")[:12], adresse,
               ", gesperrt fuer %d s" % dauer if dauer else ""), flush=True)
         raise
+    for sperre, schluessel in paare:
+        sperre.erfolg(schluessel)
     if zwischen:
         return h.antwort(200, {"zweiter_faktor": True, "zwischen": zwischen})
-    SPERRE.erfolg(h.adresse())
     h.antwort(200, {"konto": konto}, extra=[h.cookie_setzen(wert, konten.SITZUNG_S)])
 
 
 def api_anmelden_code(h, con, daten):
-    h.gebremst()
+    adresse = h.adresse()
+    nummer = (daten.get("zwischen") or "").split(".")[0][:12]   # Konto-Nr. aus dem Zwischenschein (geprueft wird spaeter)
+    paare = ((ADRESS_SPERRE, adresse), (KONTO_SPERRE, (adresse, "#" + nummer)), (CODE_SPERRE, nummer))
+    h.gebremst(*paare)
     try:
         with db.transaktion(con):
             wert, konto = konten.zweiter_schritt(con, daten.get("zwischen"), daten.get("code"))
     except konten.KontoFehler:
-        SPERRE.fehlversuch(h.adresse())
+        dauer = _fehlversuch(*paare)
+        print("Code falsch: Konto %s von %s%s" % (nummer, adresse, ", gesperrt fuer %d s" % dauer if dauer else ""), flush=True)
         raise
-    SPERRE.erfolg(h.adresse())
+    for sperre, schluessel in paare:
+        sperre.erfolg(schluessel)
     h.antwort(200, {"konto": konto}, extra=[h.cookie_setzen(wert, konten.SITZUNG_S)])
 
 
@@ -347,14 +417,15 @@ def api_abmelden(h, con, daten):
 
 
 def api_ich(h, con, daten):
-    k = h.konto(con, vorlaeufig_ok=True)
+    k = h.konto(con, vorlaeufig_ok=True, einrichten_ok=True)
     a = schule.angaben(con)
     h.antwort(200, {"konto": k, "version": VERSION, "update": updates.kurz() if k["rolle"] == "admin" else None,
+                    "betrieb": "internet" if im_internet() else "schule", "zwei_faktor_pflicht": zwei_faktor_pflicht(),
                     "schule": {"name": a["name"], "logo": a["logo"], "stand": a["logo_stand"]}})
 
 
 def api_passwort(h, con, daten):
-    k = h.konto(con, vorlaeufig_ok=True)
+    k = h.konto(con, vorlaeufig_ok=True, einrichten_ok=True)
     with db.transaktion(con):
         konten.passwort_aendern(con, k["id"], daten.get("alt"), daten.get("neu"))
     wert = konten.sitzung_erzeugen(con, k["id"])   # alte Anmeldungen sind jetzt ungueltig, diese bleibt
@@ -362,23 +433,40 @@ def api_passwort(h, con, daten):
 
 
 def api_faktor_beginnen(h, con, daten):
-    k = h.konto(con)
+    k = h.konto(con, einrichten_ok=True)
     geheimnis = totp.geheimnis_neu()
     adresse = totp.adresse(geheimnis, k["kuerzel"])
     h.antwort(200, {"geheimnis": geheimnis, "adresse": adresse, "qr": qr.svg(adresse)})
 
 
 def api_faktor_einschalten(h, con, daten):
-    k = h.konto(con)
-    with db.transaktion(con):
-        codes = konten.totp_einschalten(con, k["id"], daten.get("geheimnis"), daten.get("code"))
+    k = h.konto(con, einrichten_ok=True)
+    paare = ((CODE_SPERRE, str(k["id"])),)
+    h.gebremst(*paare)
+    try:
+        with db.transaktion(con):
+            codes = konten.totp_einschalten(con, k["id"], daten.get("geheimnis"), daten.get("code"))
+    except konten.KontoFehler:
+        _fehlversuch(*paare)
+        raise
+    CODE_SPERRE.erfolg(str(k["id"]))
+    print("Zweiter Faktor eingerichtet: %s" % k["kuerzel"], flush=True)
     h.antwort(200, {"ersatzcodes": codes, "konto": konten.holen(con, k["id"])})
 
 
 def api_faktor_ausschalten(h, con, daten):
     k = h.konto(con)
-    with db.transaktion(con):
-        konten.totp_ausschalten(con, k["id"], daten.get("passwort"))
+    if zwei_faktor_pflicht():
+        raise Fehler(400, "Der zweite Faktor ist hier Pflicht. Für ein neues Handy: neue Ersatzcodes bereithalten und "
+                          "den Admin bitten, den zweiten Faktor zurückzusetzen; dann gleich neu einrichten.")
+    paare = ((KONTO_SPERRE, (h.adresse(), "#%d" % k["id"])),)
+    h.gebremst(*paare)
+    try:
+        with db.transaktion(con):
+            konten.totp_ausschalten(con, k["id"], daten.get("passwort"))
+    except konten.KontoFehler:
+        _fehlversuch(*paare)
+        raise
     h.antwort(200, {"konto": konten.holen(con, k["id"])})
 
 
@@ -852,6 +940,27 @@ def api_admin_kollegium_setzen(h, con, daten):
         kollegium.setzen(con, an)
         db.protokoll(con, a["kuerzel"], "kollegium_teilen_" + ("an" if an else "aus"))
     h.antwort(200, kollegium.admin_stand(con))
+
+
+# --- WireGuard je Lehrkraft fuer Paperless (0.38.0), siehe app/tunnel.py: Vorgabe aus, der Admin erlaubt es ---
+
+def _wireguard_stand(con):
+    return {"an": tunnel.erlaubt(con), "vorhanden": tunnel.vorhanden(), "betrieb": "internet" if im_internet() else "schule"}
+
+
+def api_admin_wireguard(h, con, daten):
+    _admin(h, con)
+    h.antwort(200, _wireguard_stand(con))
+
+
+def api_admin_wireguard_setzen(h, con, daten):
+    a = _admin(h, con)
+    an = daten.get("an") is True
+    with db.transaktion(con):
+        tunnel.erlauben(con, an)
+        db.protokoll(con, a["kuerzel"], "paperless_wireguard_" + ("an" if an else "aus"))
+    print("WireGuard fuer Paperless %s von %s" % ("erlaubt" if an else "ausgeschaltet", a["kuerzel"]), flush=True)
+    h.antwort(200, _wireguard_stand(con))
 
 
 def api_stunde(h, con, daten):
@@ -1685,6 +1794,9 @@ def api_vpn(h, con, daten):
 def api_vpn_anfordern(h, con, daten):
     # Einrichten und Ausschalten aendern, wer von aussen an den Container kommt: dafuer das eigene Passwort
     a = _admin(h, con)
+    if im_internet():
+        raise vpn.VpnFehler("Im Betrieb im Internet gibt es kein VPN für den Container. Paperless im Heimnetz: "
+                            "WireGuard je Lehrkraft (Einstellungen › Konto › Dokumente).")
     if daten.get("aktion") in ("einrichten", "aus"):
         pw = con.execute("SELECT pw FROM lehrkraft WHERE id = ?", (a["id"],)).fetchone()[0]
         if not konten.passwort_stimmt(pw, daten.get("passwort") or ""):
@@ -2017,6 +2129,8 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("GET", r"/api/admin/vpn", api_vpn),
     ("GET", r"/api/admin/kollegium", api_admin_kollegium),
     ("POST", r"/api/admin/kollegium", api_admin_kollegium_setzen),
+    ("GET", r"/api/admin/wireguard", api_admin_wireguard),
+    ("POST", r"/api/admin/wireguard", api_admin_wireguard_setzen),
     ("POST", r"/api/admin/vpn", api_vpn_anfordern),
     ("GET", r"/api/admin/update/sicherung/(vor-(?:update|wiederherstellung)-[0-9_-]+\.zip)", api_update_sicherung),
     ("GET", r"/api/admin/wiederherstellung", api_wiederherstellung),
@@ -2091,8 +2205,12 @@ def main():
     code = konten.einrichtungscode(con)
     con.close()
     db_pfad = db.pfad(DATEN_DIR)
-    kontext = None if OHNE_TLS else tls_kontext()
-    if kontext is None:
+    kontext = None if (OHNE_TLS or im_internet()) else tls_kontext()
+    if im_internet():
+        server = HTTPServer((BIND, HTTP_PORT), Handler, db_pfad)
+        print("Lehrerkalender MT %s hinter dem Proxy (%s) auf http://%s:%d fuer https://%s" % (
+            VERSION, ", ".join(PROXY), BIND, HTTP_PORT, DOMAIN or "?"), flush=True)
+    elif kontext is None:
         if not OHNE_TLS:
             print("HTTPS aus: kein Zertifikat in %s (lehrerkalender-tls). Alles laeuft ueber HTTP." % TLS_DIR, flush=True)
         server = HTTPServer((BIND, HTTP_PORT), Handler, db_pfad)

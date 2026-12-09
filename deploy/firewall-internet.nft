@@ -1,0 +1,21 @@
+#!/usr/sbin/nft -f
+# Lehrerkalender MT im Internet hinter einem Proxy (install.sh --internet): Firewall im Container. install.sh setzt
+# PROXY (Adresse(n) des Proxy-Containers) und PORT ein und legt die Datei als /etc/lehrerkalender/firewall.nft ab.
+# Herein kommt nur der Proxy auf den Port der Webseite. Kein SSH: auf den Container kommt man mit "pct enter <CT-ID>"
+# auf dem Proxmox-Host. Ausgehende Verbindungen (Updates, Kalender-Abos, WireGuard der Lehrkraefte fuer Paperless) und
+# ihre Antworten bleiben frei.
+table inet lehrerkalender
+delete table inet lehrerkalender
+table inet lehrerkalender {
+	chain eingang {
+		type filter hook input priority filter; policy drop;
+		iif "lo" accept
+		ct state established,related accept
+		ct state invalid drop
+		meta l4proto { icmp, ipv6-icmp } accept
+		ip saddr { @PROXY@ } tcp dport @PORT@ accept
+	}
+	chain weiter {
+		type filter hook forward priority filter; policy drop;
+	}
+}
