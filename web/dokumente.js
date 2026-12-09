@@ -329,9 +329,19 @@ const Dokumente = (() => {
   function kontoKarte() {
     const ort_ = el('div', { class: 'karte stapel' });
     const kopf = chip => el('div', { class: 'zeile' }, el('h2', { text: 'Dokumente (Paperless)' }), el('span', { class: 'rechts' }, chip));
-    const text = el('p', { class: 'leise klein', text: 'Dein eigenes Paperless-ngx im Lehrerkalender: Dokumente suchen, ansehen und hochladen. ' +
-      'Adresse und API-Token bleiben auf dem Server und gehen nie an den Browser. Steht Paperless zuhause, braucht der Container ' +
-      'eine Route ins Heimnetz (Admin › System › VPN, „Weitere Ziele“).' });
+    const textFuer = k => el('p', { class: 'leise klein', text: 'Dein eigenes Paperless-ngx im Lehrerkalender: Dokumente suchen, ansehen und hochladen. ' +
+      'Adresse und API-Token bleiben auf dem Server und gehen nie an den Browser. ' +
+      (k && k.wireguard && k.wireguard.erlaubt ? 'Steht Paperless zuhause, hinterlegst du unten eine WireGuard-Verbindung zu deinem Heimnetz (z. B. aus der Fritzbox).'
+        : 'Steht Paperless zuhause, braucht der Lehrerkalender einen Weg ins Heimnetz: WireGuard je Lehrkraft (muss der Admin unter Admin › System erlauben) oder im Schulnetz das VPN des Containers.') });
+
+    // Zustand der WireGuard-Verbindung in Worten
+    function wgZustand(w) {
+      const z = w.zustand || {};
+      if (!w.erlaubt) return el('span', { class: 'chip gelb', text: 'vom Admin ausgeschaltet' });
+      if (!z.laeuft) return el('span', { class: 'leise', text: 'startet beim nächsten Aufruf' });
+      if (z.handshake_vor_s === null || z.handshake_vor_s === undefined) return el('span', { class: 'chip gelb', text: 'keine Antwort vom Router' });
+      return el('span', { class: 'chip gruen', text: 'verbunden (Handshake vor ' + (z.handshake_vor_s < 120 ? z.handshake_vor_s + ' s' : Math.round(z.handshake_vor_s / 60) + ' min') + ')' });
+    }
 
     async function laden() {
       let k;
@@ -340,16 +350,18 @@ const Dokumente = (() => {
       let st = null, fehler = null;
       try { st = await L.api('GET', '/api/dokumente/stammlisten'); } catch (e) { fehler = e.message; }
       const namen = (liste, ids) => ids.map(id => (nachId(liste, id) || { name: '#' + id }).name).join(', ');
-      L.setzen(ort_, kopf(el('span', { class: 'chip gruen', text: 'verbunden' })), text,
+      const w = k.wireguard || {};
+      L.setzen(ort_, kopf(el('span', { class: 'chip gruen', text: 'verbunden' })), textFuer(k),
         el('dl', { class: 'vpn-daten klein' },
           el('dt', { text: 'Adresse' }), el('dd', { class: 'mono', text: k.url }),
+          w.endpoint ? [el('dt', { text: 'WireGuard' }), el('dd', {}, el('span', { class: 'mono', text: w.endpoint }), ' · ', wgZustand(w))] : null,
           el('dt', { text: 'Anzeige-Tags' }), el('dd', { text: k.tags.length ? (st ? namen(st.tags, k.tags) : k.tags.length + ' Tags') : 'keine – alle Dokumente' }),
           el('dt', { text: 'Upload-Tag' }), el('dd', { text: k.upload_tag ? (st ? namen(st.tags, [k.upload_tag]) : '#' + k.upload_tag) : '–' }),
           el('dt', { text: 'Speicherpfad' }), el('dd', { text: k.pfad ? (st ? namen(st.pfade, [k.pfad]) : '#' + k.pfad) : '–' })),
         fehler ? el('div', { class: 'banner warnung klein', text: fehler }) : null,
         el('div', { class: 'zeile' },
           st ? el('button', { type: 'button', class: 'haupt', onclick: () => auswahlDialog(k, st) }, L.symbol('stift'), 'Tags und Pfad') : null,
-          el('button', { type: 'button', onclick: () => verbinden(k, true) }, 'Adresse/Token ändern'),
+          el('button', { type: 'button', onclick: () => verbinden(k, true) }, 'Verbindung ändern'),
           el('button', { type: 'button', class: 'warnen', onclick: trennen }, 'Trennen'),
           el('a', { class: 'knopf leicht', href: '#dokumente' }, L.symbol('extern'), 'Öffnen')));
     }
@@ -359,14 +371,15 @@ const Dokumente = (() => {
       const token = el('input', { type: 'password', autocomplete: 'off', required: !k.verbunden,
         placeholder: k.verbunden ? 'leer = bisheriger Token' : 'aus Paperless: Profil › API-Token' });
       const fehlerOrt = el('div', { class: 'banner warnung klein', hidden: true, role: 'alert' });
-      L.setzen(ort_, kopf(el('span', { class: 'chip', text: k.verbunden ? 'verbunden' : 'aus' })), text,
+      const wg = wireguardTeil(k);
+      L.setzen(ort_, kopf(el('span', { class: 'chip', text: k.verbunden ? 'verbunden' : 'aus' })), textFuer(k),
         k.fehler ? el('div', { class: 'banner warnung klein', text: k.fehler }) : null,
         el('form', { class: 'stapel', style: 'gap:10px', onsubmit: async ev => {
           ev.preventDefault();
           fehlerOrt.hidden = true;
           try {
-            const r = await L.api('POST', '/api/dokumente/konfig', { url: url.value, token: token.value, tags: k.tags || [],
-              upload_tag: k.upload_tag || 0, pfad: k.pfad || 0 });
+            const r = await L.api('POST', '/api/dokumente/konfig', Object.assign({ url: url.value, token: token.value, tags: k.tags || [],
+              upload_tag: k.upload_tag || 0, pfad: k.pfad || 0 }, await wg.wert()));
             L.meldung('Verbunden: ' + r.anzahl + (r.anzahl === 1 ? ' Dokument' : ' Dokumente') + ' sichtbar.');
             S.konto.paperless = true;
             navigation('einstellungen');
@@ -375,9 +388,36 @@ const Dokumente = (() => {
         } },
         L.feld('Adresse von Paperless', url, 'wie im Browser, ohne /api'),
         L.feld('API-Token', token, 'Paperless: oben rechts dein Name › Mein Profil › API-Auth-Token'),
+        wg.knoten,
         fehlerOrt,
         el('div', { class: 'zeile' }, el('button', { type: 'submit', class: 'haupt' }, 'Verbinden'),
           aendern ? el('button', { type: 'button', onclick: laden }, 'Abbrechen') : null)));
+    }
+
+    // WireGuard-Datei (optional): hochladen oder einfuegen; bestehende behalten, ersetzen oder entfernen
+    function wireguardTeil(k) {
+      const w = k.wireguard || {};
+      if (!w.erlaubt && !w.endpoint) return { knoten: null, wert: async () => ({}) };
+      const datei = el('input', { type: 'file', accept: '.conf,text/plain' });
+      const feld = el('textarea', { rows: 6, class: 'mono klein', spellcheck: 'false', autocomplete: 'off',
+        placeholder: '[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\nPublicKey = …\nEndpoint = …:51820\nAllowedIPs = …' });
+      datei.addEventListener('change', async () => { if (datei.files[0]) feld.value = await datei.files[0].text(); });
+      const art = el('select', {},
+        w.endpoint ? el('option', { value: 'behalten', text: 'bisherige behalten (' + w.endpoint + ')' }) : el('option', { value: 'ohne', text: 'ohne WireGuard (Paperless ist direkt erreichbar)' }),
+        w.erlaubt ? el('option', { value: 'neu', text: w.endpoint ? 'neue Datei hinterlegen' : 'über WireGuard (Paperless zuhause)' }) : null,
+        w.endpoint ? el('option', { value: 'entfernen', text: 'WireGuard entfernen' }) : null);
+      const eingabe = el('div', { class: 'stapel', style: 'gap:6px', hidden: true },
+        el('p', { class: 'leise klein' }, 'Fritzbox: Internet › Freigaben › VPN (WireGuard) › Verbindung hinzufügen › „Einzelnes Gerät“ (z. B. Name „Lehrerkalender“), ',
+          'dann die angebotene Datei hier auswählen. Andere Router oder ein WireGuard-Server zuhause: eine Client-Datei mit [Interface] und [Peer] erzeugen. ',
+          'Die Verbindung gilt nur für dein Paperless und nur nach außen. Der Router braucht eine aus dem Internet erreichbare Adresse (eigene IPv4, kein DS-Lite).'),
+        L.feld('WireGuard-Datei', datei), feld);
+      const umschalten = () => { eingabe.hidden = art.value !== 'neu'; };
+      art.addEventListener('change', umschalten);
+      if (!w.endpoint && w.erlaubt && !w.vorhanden) eingabe.prepend(el('div', { class: 'banner warnung klein', text: 'Im Container fehlt noch das Programm für WireGuard (wireproxy). Bitte den Admin, „Jetzt aktualisieren“ auszuführen.' }));
+      return {
+        knoten: el('div', { class: 'stapel', style: 'gap:6px' }, L.feld('Weg zu Paperless', art), eingabe),
+        wert: async () => art.value === 'neu' ? { wireguard: feld.value } : art.value === 'entfernen' ? { wireguard_entfernen: true } : {},
+      };
     }
 
     async function auswahlDialog(k, st) {

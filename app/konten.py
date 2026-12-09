@@ -22,7 +22,9 @@ ITERATIONEN = 200_000
 MIN_PASSWORT = 8
 ROLLEN = ("admin", "lehrkraft")
 KUERZEL = re.compile(r"[a-z0-9]{2,8}")
-FEHLVERSUCHE = 5          # danach ist die Anmeldung von diesem Rechner eine Weile gesperrt
+FEHLVERSUCHE = 5          # danach ist die Anmeldung von diesem Rechner (fuer dieses Konto) eine Weile gesperrt
+FEHLVERSUCHE_ADRESSE = 25  # so viele Fehler von einer Adresse ueber alle Konten (Schule: alle hinter einer Adresse)
+FEHLVERSUCHE_CODE = 10     # falsche Codes des zweiten Faktors je Konto, von welcher Adresse auch immer
 SPERRE_S = 60             # jede weitere Sperre doppelt so lang ...
 SPERRE_MAX_S = 15 * 60    # ... aber hoechstens so lang
 
@@ -427,11 +429,12 @@ def einladung_einloesen(con, code, kuerzel, name, passwort):
 
 
 class Sperre:
-    """Bremst Passwort-Raten: nach FEHLVERSUCHE Fehlern von einem Rechner SPERRE_S Pause, jede weitere Sperre doppelt
-    so lang (hoechstens SPERRE_MAX_S), bis eine Anmeldung von dort klappt."""
+    """Bremst Passwort-Raten: nach `grenze` Fehlern zu einem Schluessel (Adresse, oder Adresse und Konto) SPERRE_S
+    Pause, jede weitere Sperre doppelt so lang (hoechstens SPERRE_MAX_S), bis eine Anmeldung damit klappt."""
 
-    def __init__(self, uhr=time.time):
+    def __init__(self, uhr=time.time, grenze=FEHLVERSUCHE):
         self.uhr = uhr
+        self.grenze = grenze
         self.rechner = {}   # Adresse -> (Fehlversuche, gesperrt bis, Anzahl Sperren bisher)
 
     def wartezeit(self, adresse):
@@ -444,7 +447,7 @@ class Sperre:
         if len(self.rechner) > 1000:   # alte Eintraege vergessen
             grenze = self.uhr() - SPERRE_MAX_S
             self.rechner = {a: e for a, e in self.rechner.items() if e[1] > grenze}
-        if fehler < FEHLVERSUCHE:
+        if fehler < self.grenze:
             self.rechner[adresse] = (fehler, 0.0, stufe)
             return 0
         dauer = min(SPERRE_MAX_S, SPERRE_S * 2 ** stufe)

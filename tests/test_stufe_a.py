@@ -261,7 +261,7 @@ class Webserver(unittest.TestCase):
         for s in (self.server, self.umleitung):
             threading.Thread(target=s.serve_forever, daemon=True).start()
         self.cookie = None
-        server.SPERRE.rechner.clear()
+        server.sperren_zuruecksetzen()
 
     def tearDown(self):
         for s in (self.server, self.umleitung):
