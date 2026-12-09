@@ -44,13 +44,22 @@ def _protokoll():
         return ""
 
 
+def _zeitpunkt(name):
+    """Zeitstempel aus dem Dateinamen ("vor-update-2026-12-09_10-00-00.zip" -> "2026-12-09_10-00-00.zip").
+    Sortiert wird danach, nicht nach dem ganzen Namen: sonst stuenden alle vor-wiederherstellung-* vor allen
+    vor-update-* und sicherung_ablegen wuerde die neuen Update-Sicherungen gleich wieder loeschen."""
+    return name[name.index("-", 4) + 1:]
+
+
 def sicherungen(daten_dir):
+    """Abgelegte Sicherungen, neueste zuerst (nach Zeitstempel, egal welche Art)."""
     ordner = os.path.join(daten_dir, "sicherungen")
     try:
         namen = [n for n in os.listdir(ordner) if SICHERUNG.fullmatch(n)]
     except OSError:
         return []
-    return [{"name": n, "groesse": os.path.getsize(os.path.join(ordner, n))} for n in sorted(namen, reverse=True)]
+    return [{"name": n, "groesse": os.path.getsize(os.path.join(ordner, n))}
+            for n in sorted(namen, key=_zeitpunkt, reverse=True)]
 
 
 def eingerichtet():
