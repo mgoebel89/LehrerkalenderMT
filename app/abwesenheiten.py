@@ -632,21 +632,26 @@ def bericht_pdf(con, lid, kid, von=None, bis=None, lehrkraft=""):
         s.linie(sx, y, sx, unten, (0.7, 0.73, 0.78), 0.8)
 
     def legende(s, y):
+        """Legende unter der Tabelle; reicht eine Zeile nicht, geht es in einer zweiten weiter."""
         teile = [("·", "", None, "da"), ("|", "", "offen", "offen"), ("|", "45", "offen", "offen, Teil des Tages (Min.)"),
-                 ("V", "12", "gelb", "Verspätung entsch. (Min.)"), ("K", "", "gruen", "entschuldigt"),
-                 ("K", "", "rot", "nicht entschuldigt"), ("K", "45", "gruen", "Teil des Tages (Min.)")]
+                 ("V", "12", "gelb", "Verspätung entsch. (Min.)"), ("V", "12", "rot", "Verspätung nicht entsch."),
+                 ("K", "", "gruen", "entschuldigt"), ("K", "", "rot", "nicht entschuldigt"), ("K", "45", "gruen", "Teil des Tages (Min.)"),
+                 ("", "", "kommentar", "Kommentar (Liste am Ende)"), ("", "", "unbekannt", "kein Bericht für den Tag")]
         x = links
         for kuerzel, minuten, farbe, text in teile:
-            if farbe:
-                s.rechteck(x, y - 1.6 * MM, 7 * MM, zeile_h - 0.6 * MM, PDF_FARBEN[farbe][0])
-            zelle_text(s, x, 7 * MM, y - 1.3 * MM, kuerzel, minuten, PDF_FARBEN[farbe][1] if farbe else exporte.LEISE)
-            s.text(x + 8 * MM, y, text, 6.5, farbe=exporte.LEISE)
-            x += 9 * MM + pdf.textbreite(text, 6.5) + 4 * MM
-        s.rechteck(x, y + 1.3 * MM, 1.1 * MM, 1.1 * MM, exporte.BLAU)
-        s.text(x + 2.5 * MM, y, "Kommentar (Liste am Ende)", 6.5, farbe=exporte.LEISE)
-        x += 2.5 * MM + pdf.textbreite("Kommentar (Liste am Ende)", 6.5) + 4 * MM
-        s.rechteck(x, y - 1.2 * MM, 7 * MM, 4 * MM, (0.965, 0.97, 0.975))
-        s.text(x + 8 * MM, y, "kein Bericht für den Tag", 6.5, farbe=exporte.LEISE)
+            breite = (2.5 * MM if farbe == "kommentar" else 8 * MM) + pdf.textbreite(text, 6.5)
+            if x > links and x + breite > rechts:
+                x, y = links, y - 5.5 * MM
+            if farbe == "kommentar":
+                s.rechteck(x, y + 1.3 * MM, 1.1 * MM, 1.1 * MM, exporte.BLAU)
+            elif farbe == "unbekannt":
+                s.rechteck(x, y - 1.6 * MM, 7 * MM, zeile_h - 0.6 * MM, (0.965, 0.97, 0.975))
+            else:
+                if farbe:
+                    s.rechteck(x, y - 1.6 * MM, 7 * MM, zeile_h - 0.6 * MM, PDF_FARBEN[farbe][0])
+                zelle_text(s, x, 7 * MM, y - 1.3 * MM, kuerzel, minuten, PDF_FARBEN[farbe][1] if farbe else exporte.LEISE)
+            s.text(x + breite - pdf.textbreite(text, 6.5), y, text, 6.5, farbe=exporte.LEISE)
+            x += breite + 5 * MM
         s.text(links, y - 5 * MM, "Kürzel aus der Spalte „Abwesenheitsgrund“ in WebUntis, längere Wörter auf die ersten 2 Buchstaben gekürzt. "
                "Fehlt. = Tage mit Fehlzeit (ohne Verspätungen), unent. = davon nicht entschuldigt, offen = davon offen, V = Verspätungen.",
                6.5, farbe=exporte.LEISE)
@@ -658,7 +663,7 @@ def bericht_pdf(con, lid, kid, von=None, bis=None, lehrkraft=""):
         while True:
             s, y = neue_seite(zusatz)
             y = tabellenkopf(s, y, block, spalte_b)
-            platz = max(1, int((y - 36 * MM) // zeile_h))
+            platz = max(1, int((y - 42 * MM) // zeile_h))   # Platz fuer die zweizeilige Legende
             for r in reihen[start:start + platz]:
                 reihe(s, y, r, block, spalte_b)
                 y -= zeile_h

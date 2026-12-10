@@ -69,7 +69,10 @@ erkennt selbst, ob es die Klassenliste, die Unterrichtstage oder die Abwesenheit
    ![Abwesenheiten in WebUntis](../web/aw-webuntis-abwesenheiten.png)
 
 Danach: Tabelle mit allen Schultagen, Kürzeln und Farben (entschuldigt grün, Verspätung gelb, nicht entschuldigt rot,
-offen „|“), Kommentare beim Darüberfahren, PDF-Bericht (A4 quer) über den Knopf **PDF**.
+offen „|“), Kommentare beim Darüberfahren, PDF-Bericht (A4 quer) über den Knopf **PDF**. Bei Verspätungen und bei
+Fehlzeiten, die nur einen Teil des Tages dauern (z. B. früher gegangen, in WebUntis „bis 20:45“), steht die Zeit in
+Minuten klein unter dem Kürzel („V“, „K“, „|“ …); gezählt wird nur bis zum Unterrichtsende des Tages aus den
+Unterrichtstagen. „½“ erscheint nur, wenn für den Tag keine Unterrichtszeit bekannt ist.
 
 ## Daten
 
