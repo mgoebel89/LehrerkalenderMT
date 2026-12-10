@@ -775,7 +775,7 @@ def test_blatt(con, st, bild, blatt, p, druck, aufgaben, eintraege, kd):
         for i in g["eintraege"]:
             e = eintraege[i]
             a = aufgaben[e["aufgabe_id"]]
-            werte, texte = pruefungstest._werte(a, _satz(druck, a, blatt))
+            werte, texte = pruefungstest._werte(a, _satz(druck, a, blatt), e.get("werte"))
             a = pruefungstest.mit_ersatz(a, werte)
             if a["teile"]:
                 nr += 1
@@ -803,11 +803,13 @@ def loesung_blatt(con, st, bild, blatt, p, druck, aufgaben, eintraege, kd, keys)
                 continue
             nr += 1
             satz = _satz(druck, a, blatt)
-            werte, texte = pruefungstest._werte(a, satz)
+            werte, texte = pruefungstest._werte(a, satz, e.get("werte"))
             env, fehler, baeume = pruefungstest._rechnen(a, werte)
             wandler = Wandler(st, bild, texte)
             titel = "<b>%d · %s</b>" % (nr, esc(a["name"]))
-            if pruefungstest._saetze(a):
+            if e.get("werte"):
+                titel += '  <font color="#5d6779" size="9">eigene Werte: %s</font>' % esc(", ".join("%s = %s" % (k, v) for k, v in texte.items()))
+            elif pruefungstest._saetze(a):
                 titel += '  <font color="#5d6779" size="9">Wertesatz %d: %s</font>' % (
                     satz + 1, esc(", ".join("%s = %s" % (k, v) for k, v in texte.items())))
             daten = [[_p(titel, st["zelle"]), "", "", ""],
@@ -848,7 +850,7 @@ def liste_blatt(st, blaetter, p, druck, aufgaben, eintraege):
         a = aufgaben[e["aufgabe_id"]]
         for j, t in enumerate(a["teile"], 1):
             if t["typ"] in ("berechnet", "numerisch", "multichoice"):
-                spalten.append((a, t, "%d%s" % (grund[i], buchstabe(j) if len(a["teile"]) > 1 else "")))
+                spalten.append((a, t, "%d%s" % (grund[i], buchstabe(j) if len(a["teile"]) > 1 else ""), e.get("werte")))
     if not spalten:
         return [_p("Der Test hat keine Aufgaben mit Ergebnissen (berechnet, numerisch oder Multiple Choice).", st["p"])]
     klein = ParagraphStyle("lz", parent=st["zelle"], fontSize=8.5, leading=10.5)
@@ -862,9 +864,9 @@ def liste_blatt(st, blaetter, p, druck, aufgaben, eintraege):
         daten = [[_p("Name", fett), _p("Gr.", fett)] + [_p(esc(s[2]), fett) for s in stueck]]
         for blatt in blaetter:
             zeile = [_p(esc(blatt["name"]), klein), _p(blatt["buchstabe"] or "–", klein)]
-            for a, t, _ in stueck:
+            for a, t, _, eigene in stueck:
                 satz = _satz(druck, a, blatt)
-                werte, texte = pruefungstest._werte(a, satz)
+                werte, texte = pruefungstest._werte(a, satz, eigene)
                 env, fehler, baeume = pruefungstest._rechnen(a, werte)
                 reihe = pruefungstest._antworten(p["id"], t, druck, blatt["v"]) if t["typ"] == "multichoice" else None
                 l = pruefungstest.loesung(a, t, env, fehler, baeume, texte, reihe)

@@ -598,6 +598,14 @@ table.kal { border-collapse: separate; border-spacing: 0; width: 100%; font-size
 .aw-tabelle .neu-monat { border-left: 2px solid var(--linie-stark); }
 .aw-tabelle td.aw-z { height: 32px; min-width: 34px; position: relative; font-weight: 700; padding: 0 3px; }
 .aw-tabelle td.aw-z.mehr { cursor: pointer; }
+.aw-z .aw-k, .aw-muster.zwei .aw-k { display: block; line-height: 13px; }
+.aw-z .aw-min, .aw-muster.zwei .aw-min { display: block; font-size: 10px; line-height: 11px; font-weight: 600; }
+.aw-muster.zwei { line-height: 1; display: inline-flex; flex-direction: column; justify-content: center; vertical-align: middle; font-size: 12px; }
+.aw-muster.zwei .aw-k { line-height: 11px; }
+.aw-muster.zwei .aw-min { font-size: 9px; line-height: 9px; }
+/* der Strich hat eine Unterlaenge: etwas kleiner, damit er die Minuten darunter nicht beruehrt */
+.aw-z.offen .aw-k { font-size: 11px; line-height: 12px; margin-bottom: 1px; }
+.aw-muster.offen.zwei .aw-k { font-size: 9px; line-height: 10px; margin-bottom: 1px; }
 .aw-tabelle td.aw-z.mehr:hover, .aw-tabelle td.aw-z.mehr:focus { outline: 2px solid var(--blau-mittel); outline-offset: -2px; }
 .aw-tabelle td.da { color: var(--leise); font-weight: 400; }
 .aw-z.gruen, .aw-muster.gruen { background: #eef5d8; color: #4b6a00; }
@@ -739,6 +747,7 @@ dialog.breit:has(.aw-bild-gross) { width: min(1500px, calc(100vw - 24px)); }
 .fr-anteil { text-align: right; font-variant-numeric: tabular-nums; }
 .fr-tab { border-collapse: collapse; width: 100%; font-size: .9em; }
 .fr-scroll { overflow-x: auto; max-width: 100%; }
+.pt-werte { display: grid; grid-template-columns: repeat(auto-fill, minmax(8em, 1fr)); gap: 10px; }
 .fr-latex-vorschau { border-top: 1px dashed var(--linie); padding: 6px 10px; background: var(--bg); display: grid; gap: 2px; overflow-x: auto; }
 .fr-latex-vorschau .fr-ansicht > :first-child { margin-top: 0; }
 .fr-latex-vorschau .fr-ansicht > :last-child { margin-bottom: 0; }

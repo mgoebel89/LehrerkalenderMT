@@ -292,6 +292,34 @@ class Ersatz(Basis):
         self.assertIn("mit Ersatzwert 0,008 A ebenfalls richtig", l)
 
 
+class EigeneWerte(Basis):
+    """Eigene Werte statt Wertesatz im Papiertest (0.38.2)."""
+
+    def test_eigene_werte(self):
+        self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": self.heizung, "werte": {"ub": "20", "p": "40,5"}}], druck={"varianten": 2})
+        e = pruefungstest.holen(self.con, self.k, self.pid)["eintraege"][0]
+        self.assertEqual(e["werte"], {"ub": 20.0, "p": 40.5})
+        self.assertEqual([(v["name"], v["satz"]) for v in e["variablen"]], [("ub", 24.0), ("p", 24.0)])
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "test")
+        alles = "\n".join(Ausgaben.text(self, pdf))
+        self.assertEqual(alles.count("40,5 W an 20 V"), 2)          # beide Gruppen
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "loesung", "B")
+        l = " ".join(" ".join(Ausgaben.text(self, pdf)).split())
+        self.assertIn("eigene Werte: ub = 20, p = 40,5", l)
+        self.assertIn("2,025 A", l)
+        # zurueck zum Wertesatz
+        self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": self.heizung}])
+        self.assertEqual(pruefungstest.holen(self.con, self.k, self.pid)["eintraege"][0]["werte"], {})
+
+    def test_fehler(self):
+        for werte, meldung in (({"ub": "20"}, "Wert für p"), ({"ub": "x", "p": "1"}, "keine Zahl"),
+                               ({"ub": "0", "p": "1"}, "mit diesen Werten")):
+            with self.subTest(meldung=meldung), self.assertRaisesRegex(pruefungstest.TestFehler, meldung):
+                self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": self.heizung, "werte": werte}])
+        with self.assertRaisesRegex(pruefungstest.TestFehler, "keine Variablen"):
+            self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": self.mc, "werte": {"a": 1}}])
+
+
 class Latex(unittest.TestCase):
     def test_latex(self):
         self.assertEqual(pruefungstest_pdf.latex(r"R_1 = \frac{U}{I}"), "R<sub>1</sub> = U/I")
