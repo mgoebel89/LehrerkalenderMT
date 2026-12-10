@@ -384,10 +384,14 @@ def _teil(e, iso, zeiten):
 
 
 def _fehlminuten(e, iso, zeiten):
-    """Minuten, die der Eintrag an diesem Tag abdeckt (innerhalb des Schultags)."""
+    """Minuten, die der Eintrag an diesem Tag abdeckt, nur bis zum Unterrichtsende des Tages (aus dem Bericht
+    "Unterricht der Klasse" bzw. den Stundenplaenen). WebUntis traegt beim frueheren Gehen "bis 20:45" ein; ist das
+    Unterrichtsende des Tages nicht bekannt, bleiben die Minuten daher offen (None)."""
     beginn, ende = _tageszeit(zeiten)
     a = _minuten(e["von_zeit"]) if iso == e["von_datum"] and e["von_zeit"] else beginn
     b = _minuten(e["bis_zeit"]) if iso == e["bis_datum"] and e["bis_zeit"] else ende
+    if not zeiten and b >= TAGESENDE - TOLERANZ:
+        return None
     return max(0, min(b, ende) - max(a, beginn))
 
 
