@@ -45,6 +45,7 @@ SPALTEN = {
     "entschuldigungstext": ("entschuldigungstext", "excusetext", "excusenote"),
 }
 TOLERANZ = 10          # Minuten: so viel spaeter kommen bzw. frueher gehen gilt noch als ganzer Tag
+TAGESBEGINN, TAGESENDE = 7 * 60 + 45, 20 * 60 + 45   # WebUntis traegt ganze Tage von 07:45 bis 20:45 ein
 MAX_TAGE = 400         # laengster Zeitraum einer Ansicht
 
 
@@ -369,14 +370,25 @@ def schultage_loeschen(con, lid, kid):
     return con.execute("DELETE FROM klasse_schultage_import WHERE klasse_id = ?", (kid,)).rowcount
 
 
+def _tageszeit(zeiten):
+    """Beginn und Ende des Schultags in Minuten; ohne bekannte Unterrichtszeiten der ganze Tag aus WebUntis."""
+    return (_minuten(zeiten[0]), _minuten(zeiten[1])) if zeiten else (TAGESBEGINN, TAGESENDE)
+
+
 def _teil(e, iso, zeiten):
     """Nur ein Teil des Schultags? (erst spaeter gekommen bzw. frueher gegangen)"""
-    if not zeiten:
-        return False
-    beginn, ende = _minuten(zeiten[0]), _minuten(zeiten[1])
+    beginn, ende = _tageszeit(zeiten)
     spaeter = iso == e["von_datum"] and e["von_zeit"] and _minuten(e["von_zeit"]) > beginn + TOLERANZ
     frueher = iso == e["bis_datum"] and e["bis_zeit"] and _minuten(e["bis_zeit"]) < ende - TOLERANZ
     return bool(spaeter or frueher)
+
+
+def _fehlminuten(e, iso, zeiten):
+    """Minuten, die der Eintrag an diesem Tag abdeckt (innerhalb des Schultags)."""
+    beginn, ende = _tageszeit(zeiten)
+    a = _minuten(e["von_zeit"]) if iso == e["von_datum"] and e["von_zeit"] else beginn
+    b = _minuten(e["bis_zeit"]) if iso == e["bis_datum"] and e["bis_zeit"] else ende
+    return max(0, min(b, ende) - max(a, beginn))
 
 
 def _ist_verspaetung(grund):
@@ -400,10 +412,10 @@ def _teil_zelle(e, iso, zeiten):
         minuten = None
         if e["von_datum"] == e["bis_datum"] and e["von_zeit"] and e["bis_zeit"]:
             minuten = max(0, _minuten(e["bis_zeit"]) - _minuten(e["von_zeit"]))
-        kuerzel = "V" + (str(minuten) if minuten is not None else "")
+        kuerzel = "V"
         farbe = "gelb" if farbe == "gruen" else farbe
     elif farbe == "offen":
-        kuerzel, minuten = "|", None
+        kuerzel, minuten = "|", _fehlminuten(e, iso, zeiten) if teil else None
     else:
         kuerzel, minuten = kurz(e["grund"]) + ("½" if teil else ""), None
     return {"kuerzel": kuerzel, "farbe": farbe, "verspaetung": verspaetung, "minuten": minuten, "teil": teil,
@@ -488,7 +500,10 @@ def uebersicht(con, lid, kid, von=None, bis=None, heute=None):
             for t in teile:
                 if t["kuerzel"] not in kuerzel:
                     kuerzel.append(t["kuerzel"])
-            zellen[iso] = {"kuerzel": " ".join(kuerzel), "farbe": max((t["farbe"] for t in teile), key=lambda f: RANG[f]),
+            # Minuten unter dem Kuerzel: Verspaetungen und offene Fehlzeiten, die nur einen Teil des Tages dauern
+            unten = " ".join(str(t["minuten"]) for t in teile if t["minuten"] is not None)
+            zellen[iso] = {"kuerzel": " ".join(kuerzel), "minuten": unten,
+                           "farbe": max((t["farbe"] for t in teile), key=lambda f: RANG[f]),
                            "kommentar": any(t["text"] or t["entschuldigungstext"] for t in teile), "eintraege": teile}
         r["zellen"], r["summe"] = zellen, summe
     reihen = [r for r in reihen if r["aktiv"] or r["zellen"]]
@@ -540,6 +555,14 @@ def bericht_pdf(con, lid, kid, von=None, bis=None, lehrkraft=""):
     seiten = []
     mitte = lambda s, x, w, y, t, g, fett=False, farbe=exporte.TEXT: s.text(x + (w - pdf.textbreite(t, g, fett)) / 2, y, t, g, fett, farbe)  # noqa: E731
 
+    def zelle_text(s, x, w, unten, kuerzel, minuten, farbe):
+        """Kuerzel in der Zelle; Minuten (Verspaetung, offene Teilzeit) klein darunter, Zeilenhoehe bleibt."""
+        if minuten:
+            mitte(s, x, w, unten + 2.75 * MM, pdf.kuerzen(kuerzel, 6, w - 0.8 * MM, True), 6, True, farbe)
+            mitte(s, x, w, unten + 0.75 * MM, pdf.kuerzen(minuten, 5, w - 0.8 * MM), 5, False, farbe)
+        else:
+            mitte(s, x, w, unten + 1.6 * MM, pdf.kuerzen(kuerzel, 6.5, w - 0.8 * MM, True), 6.5, True, farbe)
+
     def neue_seite(zusatz=""):
         s = pdf.Seite(pdf.A4_QUER)
         seiten.append(s)
@@ -583,7 +606,7 @@ def bericht_pdf(con, lid, kid, von=None, bis=None, lehrkraft=""):
             if z:
                 hg, schrift = PDF_FARBEN[z["farbe"]]
                 s.rechteck(x + 0.3 * MM, unten + 0.3 * MM, spalte_b - 0.6 * MM, zeile_h - 0.6 * MM, hg)
-                mitte(s, x, spalte_b, unten + 1.6 * MM, pdf.kuerzen(z["kuerzel"], 6.5, spalte_b - 0.8 * MM, True), 6.5, True, schrift)
+                zelle_text(s, x, spalte_b, unten, z["kuerzel"], z["minuten"], schrift)
                 if z["kommentar"]:
                     s.rechteck(x + spalte_b - 1.5 * MM, y - 1.5 * MM, 1.1 * MM, 1.1 * MM, exporte.BLAU)
             elif not t["abgedeckt"]:
@@ -604,13 +627,14 @@ def bericht_pdf(con, lid, kid, von=None, bis=None, lehrkraft=""):
         s.linie(sx, y, sx, unten, (0.7, 0.73, 0.78), 0.8)
 
     def legende(s, y):
-        teile = [("·", None, "da"), ("|", "offen", "offen"), ("V12", "gelb", "Verspätung entsch. (Min.)"), ("K", "gruen", "entschuldigt"),
-                 ("K", "rot", "nicht entschuldigt"), ("K½", "gruen", "Teil des Tages")]
+        teile = [("·", "", None, "da"), ("|", "", "offen", "offen"), ("|", "45", "offen", "offen, Teil des Tages (Min.)"),
+                 ("V", "12", "gelb", "Verspätung entsch. (Min.)"), ("K", "", "gruen", "entschuldigt"),
+                 ("K", "", "rot", "nicht entschuldigt"), ("K½", "", "gruen", "Teil des Tages")]
         x = links
-        for kuerzel, farbe, text in teile:
+        for kuerzel, minuten, farbe, text in teile:
             if farbe:
-                s.rechteck(x, y - 1.2 * MM, 7 * MM, 4 * MM, PDF_FARBEN[farbe][0])
-            mitte(s, x, 7 * MM, y, kuerzel, 6.5, True, PDF_FARBEN[farbe][1] if farbe else exporte.LEISE)
+                s.rechteck(x, y - 1.6 * MM, 7 * MM, zeile_h - 0.6 * MM, PDF_FARBEN[farbe][0])
+            zelle_text(s, x, 7 * MM, y - 1.3 * MM, kuerzel, minuten, PDF_FARBEN[farbe][1] if farbe else exporte.LEISE)
             s.text(x + 8 * MM, y, text, 6.5, farbe=exporte.LEISE)
             x += 9 * MM + pdf.textbreite(text, 6.5) + 4 * MM
         s.rechteck(x, y + 1.3 * MM, 1.1 * MM, 1.1 * MM, exporte.BLAU)

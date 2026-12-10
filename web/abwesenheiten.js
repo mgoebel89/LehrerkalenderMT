@@ -20,6 +20,10 @@ const Abwesenheiten = (() => {
     fest = null;
   }
 
+  // Kuerzel wie in der Tabelle: Minuten (Verspaetung, offene Teilzeit) klein darunter
+  const muster = (klasse, kuerzel, minuten) => el('span', { class: 'aw-muster ' + klasse + (minuten !== null && minuten !== undefined && minuten !== '' ? ' zwei' : '') },
+    minuten !== null && minuten !== undefined && minuten !== '' ? [el('span', { class: 'aw-k', text: kuerzel }), el('span', { class: 'aw-min', text: String(minuten) })] : kuerzel);
+
   function einblenden(td, info) {
     if (pop) pop.remove();
     const zeilen = info.eintraege.map(e => {
@@ -27,8 +31,9 @@ const Abwesenheiten = (() => {
         ? (e.von_zeit || e.bis_zeit ? e.von_zeit + '–' + e.bis_zeit : 'ganzer Tag')
         : kurzDatum(e.von_datum) + ' ' + e.von_zeit + ' bis ' + kurzDatum(e.bis_datum) + ' ' + e.bis_zeit;
       return el('div', { class: 'aw-pop-eintrag' },
-        el('div', { class: 'zeile', style: 'gap:6px' }, el('span', { class: 'aw-muster ' + e.farbe, text: e.kuerzel }),
-          el('b', { text: e.verspaetung ? 'Verspätung' + (e.minuten !== null ? ' ' + e.minuten + ' Min.' : '') : 'Grund ' + (e.grund || '–') }),
+        el('div', { class: 'zeile', style: 'gap:6px' }, muster(e.farbe, e.kuerzel, e.minuten),
+          el('b', { text: e.verspaetung ? 'Verspätung' + (e.minuten !== null ? ' ' + e.minuten + ' Min.' : '')
+            : 'Grund ' + (e.grund || '–') + (e.minuten !== null ? ' · ' + e.minuten + ' Min.' : '') }),
           el('span', { class: 'leise', text: STATUS[e.status] })),
         el('div', { class: 'leise klein', text: zeit + (e.teil ? ' · nur ein Teil des Tages' : '') }),
         e.text ? el('div', {}, el('span', { class: 'etikett', text: 'Text/Grund ' }), e.text) : null,
@@ -100,7 +105,8 @@ const Abwesenheiten = (() => {
           if (z) {
             infos.push(Object.assign({ name: s.name, datum: t.datum }, z));
             return el('td', { class: klasse + ' mehr ' + z.farbe + (z.kommentar ? ' kommentar' : ''), tabindex: 0, 'data-i': infos.length - 1,
-              'aria-label': s.name + ', ' + L.tag(t.datum) + ': ' + z.kuerzel + (z.kommentar ? ' (mit Kommentar)' : '') }, z.kuerzel);
+              'aria-label': s.name + ', ' + L.tag(t.datum) + ': ' + z.kuerzel + (z.minuten ? ' ' + z.minuten + ' Minuten' : '') + (z.kommentar ? ' (mit Kommentar)' : '') },
+              z.minuten ? [el('span', { class: 'aw-k', text: z.kuerzel }), el('span', { class: 'aw-min', text: z.minuten })] : z.kuerzel);
           }
           if (t.abgedeckt && t.datum <= A.heute) return el('td', { class: klasse + ' da', title: 'anwesend' }, '·');
           return el('td', { class: klasse + (t.abgedeckt ? '' : ' unbekannt') });
@@ -118,11 +124,12 @@ const Abwesenheiten = (() => {
   }
 
   function legende() {
-    const muster = (klasse, text, erklaerung) => el('span', { class: 'aw-leg' }, el('span', { class: 'aw-muster ' + klasse, text }), erklaerung);
+    const leg = (klasse, text, erklaerung, minuten) => el('span', { class: 'aw-leg' }, muster(klasse, text, minuten), erklaerung);
     return el('div', { class: 'aw-legende' },
-      muster('da', '·', 'den ganzen Tag da'), muster('offen', '|', 'Abwesenheit offen'), muster('gelb', 'V12', 'Verspätung in Minuten, entschuldigt (rot: nicht entschuldigt, grau: offen)'),
-      muster('gruen', 'K', 'entschuldigt (Kürzel aus WebUntis, längere Wörter auf 2 Buchstaben gekürzt)'), muster('rot', 'K', 'nicht entschuldigt'), muster('gruen', 'K½', 'nur ein Teil des Tages'),
-      muster('kommentar', '', 'mit Kommentar: darüberfahren oder antippen'), muster('unbekannt', '', 'kein Bericht für diesen Tag'));
+      leg('da', '·', 'den ganzen Tag da'), leg('offen', '|', 'Abwesenheit offen'), leg('offen', '|', 'offen, nur ein Teil des Tages (Minuten)', 45),
+      leg('gelb', 'V', 'Verspätung in Minuten, entschuldigt (rot: nicht entschuldigt, grau: offen)', 12),
+      leg('gruen', 'K', 'entschuldigt (Kürzel aus WebUntis, längere Wörter auf 2 Buchstaben gekürzt)'), leg('rot', 'K', 'nicht entschuldigt'), leg('gruen', 'K½', 'nur ein Teil des Tages'),
+      leg('kommentar', '', 'mit Kommentar: darüberfahren oder antippen'), leg('unbekannt', '', 'kein Bericht für diesen Tag'));
   }
 
   // --- Bericht einlesen (zweistufig: pruefen, dann bestaetigen) ---

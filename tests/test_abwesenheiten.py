@@ -71,7 +71,8 @@ class Abwesenheiten(MitSchuelern):
         self.assertEqual([x["name"] for x in u["schueler"]], ["Albers, Ahmet", "Clausen, Clara", "Wirth, Björn", "Neu, Xaver"])
         w = s["Wirth, Björn"]["zellen"]
         self.assertEqual((w["2026-11-18"]["kuerzel"], w["2026-11-18"]["farbe"]), ("K", "gruen"))
-        self.assertEqual((w["2026-11-23"]["kuerzel"], w["2026-11-23"]["farbe"]), ("V14", "gelb"))
+        self.assertEqual((w["2026-11-23"]["kuerzel"], w["2026-11-23"]["minuten"], w["2026-11-23"]["farbe"]), ("V", "14", "gelb"))
+        self.assertEqual(w["2026-11-18"]["minuten"], "")
         a = s["Albers, Ahmet"]["zellen"]
         self.assertEqual((a["2026-11-20"]["kuerzel"], a["2026-11-20"]["farbe"]), ("P½", "rot"))
         self.assertEqual(sorted(i for i in a if a[i]["kuerzel"] == "|"), ["2026-11-25", "2026-11-30"])
@@ -83,6 +84,13 @@ class Abwesenheiten(MitSchuelern):
             e = abwesenheiten.lesen(KOPF + "\n" + zeile("A", "B", "23.11.2026", "07:45", "23.11.2026", "07:55", "V", status))[0]
             e = dict(e, von_datum=e["von_datum"].isoformat(), bis_datum=e["bis_datum"].isoformat())
             self.assertEqual(abwesenheiten._teil_zelle(e, "2026-11-23", ["07:45", "09:15"])["farbe"], farbe)
+        # offene Fehlzeit nur fuer einen Teil des Tages: Minuten unter dem Strich (in der Unterrichtszeit)
+        for von, bis, zeiten, minuten in (("08:30", "10:00", ["07:45", "13:00"], 90), ("07:45", "20:45", ["07:45", "13:00"], None),
+                                          ("10:00", "20:45", ["07:45", "13:00"], 180), ("07:45", "11:00", None, 195)):
+            e = abwesenheiten.lesen(KOPF + "\n" + zeile("A", "B", "23.11.2026", von, "23.11.2026", bis, "K", "offen"))[0]
+            e = dict(e, von_datum=e["von_datum"].isoformat(), bis_datum=e["bis_datum"].isoformat())
+            z = abwesenheiten._teil_zelle(e, "2026-11-23", zeiten)
+            self.assertEqual((z["kuerzel"], z["minuten"]), ("|", minuten))
         c = s["Clausen, Clara"]["zellen"]
         self.assertEqual(list(c), ["2026-12-02"])
         self.assertEqual((c["2026-12-02"]["kuerzel"], c["2026-12-02"]["eintraege"][0]["grund"]), ("Pr", "Prüfung"))
