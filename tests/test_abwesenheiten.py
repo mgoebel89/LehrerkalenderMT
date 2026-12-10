@@ -74,7 +74,13 @@ class Abwesenheiten(MitSchuelern):
         self.assertEqual((w["2026-11-23"]["kuerzel"], w["2026-11-23"]["minuten"], w["2026-11-23"]["farbe"]), ("V", "14", "gelb"))
         self.assertEqual(w["2026-11-18"]["minuten"], "")
         a = s["Albers, Ahmet"]["zellen"]
-        self.assertEqual((a["2026-11-20"]["kuerzel"], a["2026-11-20"]["farbe"]), ("P½", "rot"))
+        # nur ein Teil des Tages (08:30-09:15): Fehlzeit in Minuten unter dem Kuerzel statt "½"
+        self.assertEqual((a["2026-11-20"]["kuerzel"], a["2026-11-20"]["minuten"], a["2026-11-20"]["farbe"]), ("P", "45", "rot"))
+        for zeiten, erwartet in ((["07:45", "13:00"], ("B", 180)), (None, ("B½", None))):   # ohne Unterrichtsende bleibt "½"
+            e = abwesenheiten.lesen(KOPF + "\n" + zeile("A", "B", "23.11.2026", "10:00", "23.11.2026", "20:45", "B", "entsch."))[0]
+            e = dict(e, von_datum=e["von_datum"].isoformat(), bis_datum=e["bis_datum"].isoformat())
+            z = abwesenheiten._teil_zelle(e, "2026-11-23", zeiten)
+            self.assertEqual((z["kuerzel"], z["minuten"]), erwartet)
         self.assertEqual(sorted(i for i in a if a[i]["kuerzel"] == "|"), ["2026-11-25", "2026-11-30"])
         self.assertTrue(a["2026-11-25"]["kommentar"])
         self.assertEqual(a["2026-11-25"]["eintraege"][0]["text"], "Attest folgt")
@@ -86,7 +92,8 @@ class Abwesenheiten(MitSchuelern):
             self.assertEqual(abwesenheiten._teil_zelle(e, "2026-11-23", ["07:45", "09:15"])["farbe"], farbe)
         # offene Fehlzeit nur fuer einen Teil des Tages: Minuten unter dem Strich (in der Unterrichtszeit)
         for von, bis, zeiten, minuten in (("08:30", "10:00", ["07:45", "13:00"], 90), ("07:45", "20:45", ["07:45", "13:00"], None),
-                                          ("10:00", "20:45", ["07:45", "13:00"], 180), ("07:45", "11:00", None, 195)):
+                                          ("10:00", "20:45", ["07:45", "13:00"], 180), ("07:45", "11:00", None, 195),
+                                          ("10:00", "20:45", None, None)):   # frueher gegangen, Unterrichtsende unbekannt
             e = abwesenheiten.lesen(KOPF + "\n" + zeile("A", "B", "23.11.2026", von, "23.11.2026", bis, "K", "offen"))[0]
             e = dict(e, von_datum=e["von_datum"].isoformat(), bis_datum=e["bis_datum"].isoformat())
             z = abwesenheiten._teil_zelle(e, "2026-11-23", zeiten)
@@ -170,6 +177,20 @@ class Schultage(MitSchuelern):
         with db.transaktion(self.con):
             abwesenheiten.schultage_loeschen(self.con, self.lid, self.k24)
         self.assertIsNone(abwesenheiten.uebersicht(self.con, self.lid, self.k24, heute=HEUTE)["schultage"])
+
+    def test_fehlminuten_bis_zum_unterrichtsende_aus_dem_bericht(self):
+        """Frueher gegangen: WebUntis traegt "bis 20:45" ein, gezaehlt wird nur bis zum Ende der letzten Stunde laut Bericht."""
+        with db.transaktion(self.con):
+            abwesenheiten.schultage_einlesen(self.con, self.lid, self.k24, UNTERRICHT, "Lesson.pdf", bestaetigt=True)
+        text = "\r\n".join([KOPF,
+                             zeile("Wirth", "Björn", "19.11.2026", "10:00", "19.11.2026", "20:45", "K", "offen"),    # Unterricht 08:00-15:00
+                             zeile("Albers", "Ahmet", "17.11.2026", "07:45", "17.11.2026", "10:15", "K", "offen"),   # Unterricht ab 09:45
+                             zeile("Clausen", "Clara", "01.12.2026", "07:45", "01.12.2026", "20:45", "K", "offen")]) + "\r\n"
+        self.einlesen(text=text)
+        s = {x["name"]: x["zellen"] for x in abwesenheiten.uebersicht(self.con, self.lid, self.k24, heute=HEUTE)["schueler"]}
+        self.assertEqual((s["Wirth, Björn"]["2026-11-19"]["kuerzel"], s["Wirth, Björn"]["2026-11-19"]["minuten"]), ("|", "300"))
+        self.assertEqual(s["Albers, Ahmet"]["2026-11-17"]["minuten"], "30")
+        self.assertEqual(s["Clausen, Clara"]["2026-12-01"]["minuten"], "")   # ganzer Tag: nur der Strich
 
     def test_pdf_datei(self):
         try:

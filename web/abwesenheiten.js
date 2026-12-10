@@ -128,7 +128,7 @@ const Abwesenheiten = (() => {
     return el('div', { class: 'aw-legende' },
       leg('da', '·', 'den ganzen Tag da'), leg('offen', '|', 'Abwesenheit offen'), leg('offen', '|', 'offen, nur ein Teil des Tages (Minuten)', 45),
       leg('gelb', 'V', 'Verspätung in Minuten, entschuldigt (rot: nicht entschuldigt, grau: offen)', 12),
-      leg('gruen', 'K', 'entschuldigt (Kürzel aus WebUntis, längere Wörter auf 2 Buchstaben gekürzt)'), leg('rot', 'K', 'nicht entschuldigt'), leg('gruen', 'K½', 'nur ein Teil des Tages'),
+      leg('gruen', 'K', 'entschuldigt (Kürzel aus WebUntis, längere Wörter auf 2 Buchstaben gekürzt)'), leg('rot', 'K', 'nicht entschuldigt'), leg('gruen', 'K', 'nur ein Teil des Tages (Fehlzeit in Minuten)', 45),
       leg('kommentar', '', 'mit Kommentar: darüberfahren oder antippen'), leg('unbekannt', '', 'kein Bericht für diesen Tag'));
   }
 
