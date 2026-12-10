@@ -5,7 +5,7 @@ Gefuehrt wird die Anwesenheit ausschliesslich in WebUntis. Der Kalender liest de
   ·      den ganzen Tag da (nur an Tagen, die ein eingelesener Bericht abdeckt)
   |      Abwesenheit offen (senkrechter Strich; noch nicht entschuldigt oder abgelehnt)
   V12    Verspaetung (Abwesenheitsgrund V) mit Minuten
-  K, P … Kuerzel aus der Spalte Abwesenheitsgrund; gruen entschuldigt, rot nicht entschuldigt; ½ = nur ein Teil des Tages
+  K, P … Kuerzel aus der Spalte Abwesenheitsgrund; gruen entschuldigt, rot nicht entschuldigt; nur ein Teil des Tages: Minuten darunter (½, wenn das Unterrichtsende unbekannt ist)
 Text/Grund und Entschuldigungstext erscheinen als Kommentar beim Darueberfahren bzw. Antippen.
 
 Berufsschultage einer Klasse: alle Tage, an denen irgendeine Lehrkraft die Klasse laut Stundenplan hat (ohne Ferien und
@@ -418,10 +418,11 @@ def _teil_zelle(e, iso, zeiten):
             minuten = max(0, _minuten(e["bis_zeit"]) - _minuten(e["von_zeit"]))
         kuerzel = "V"
         farbe = "gelb" if farbe == "gruen" else farbe
-    elif farbe == "offen":
-        kuerzel, minuten = "|", _fehlminuten(e, iso, zeiten) if teil else None
     else:
-        kuerzel, minuten = kurz(e["grund"]) + ("½" if teil else ""), None
+        # nur ein Teil des Tages: Fehlzeit in Minuten unter dem Kuerzel wie bei Verspaetungen; ist das
+        # Unterrichtsende unbekannt, bleibt bei Kuerzeln wie K, B das "½" stehen
+        minuten = _fehlminuten(e, iso, zeiten) if teil else None
+        kuerzel = "|" if farbe == "offen" else kurz(e["grund"]) + ("½" if teil and minuten is None else "")
     return {"kuerzel": kuerzel, "farbe": farbe, "verspaetung": verspaetung, "minuten": minuten, "teil": teil,
             "grund": e["grund"], "status": e["status"], "status_text": e["status_text"], "text": e["text"],
             "entschuldigungstext": e["entschuldigungstext"], "unterbrechungen": e["unterbrechungen"],
@@ -633,7 +634,7 @@ def bericht_pdf(con, lid, kid, von=None, bis=None, lehrkraft=""):
     def legende(s, y):
         teile = [("·", "", None, "da"), ("|", "", "offen", "offen"), ("|", "45", "offen", "offen, Teil des Tages (Min.)"),
                  ("V", "12", "gelb", "Verspätung entsch. (Min.)"), ("K", "", "gruen", "entschuldigt"),
-                 ("K", "", "rot", "nicht entschuldigt"), ("K½", "", "gruen", "Teil des Tages")]
+                 ("K", "", "rot", "nicht entschuldigt"), ("K", "45", "gruen", "Teil des Tages (Min.)")]
         x = links
         for kuerzel, minuten, farbe, text in teile:
             if farbe:
