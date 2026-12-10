@@ -12,6 +12,87 @@ const Abwesenheiten = (() => {
   const datum = iso => iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4);
   const kurzDatum = iso => iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.';
 
+  // --- Exporte aus WebUntis: Wege mit Bildschirmfoto (Stand WebUntis 2026/27) ---
+  // wege: [Nummern im Bildschirmfoto, Text]; bild: web/aw-webuntis-*.png (ohne Namen; rote Nummern = Schritte).
+  // Gemeinsam fuer den Lehrerkalender und das eigenstaendige Programm (dort auch in der Fuehrung).
+  const EXPORTE = [
+    { id: 'schueler', titel: 'Klassenliste', datei: 'CSV-Datei', accept: '.csv,.txt,text/csv,text/plain',
+      wozu: 'Legt die Klasse mit allen Schüler*innen an. Nur Name, Vorname und Klasse werden übernommen.',
+      bild: 'aw-webuntis-klassenliste.png',
+      wege: [[[1, 2], 'Stammdaten → Schüler*innen öffnen.'],
+        [[3], 'Oben bei „Klasse“ die Klasse wählen.'],
+        [[4], 'Bei „Schuljahr“ „Aktuelles Schuljahr“ einstellen.'],
+        [[5], 'Unten „Berichte“ → CSV wählen und die Datei speichern.']],
+      tipp: 'Mehrere Klassen in einer Datei gehen auch: Beim Einlesen wählst du die Klassen aus.' },
+    { id: 'unterricht', titel: 'Unterrichtstage', datei: 'PDF (Lesson_….pdf)', accept: '.pdf,.csv,.txt,application/pdf,text/csv,text/plain',
+      wozu: 'Daraus entstehen die Spalten der Liste: jeder Tag, an dem die Klasse Unterricht hat, mit Beginn und Ende.',
+      bild: 'aw-webuntis-unterricht.png',
+      wege: [[[1, 2], 'Unterricht → Klasse öffnen.'],
+        [[3], 'Oben bei „Klassen“ die Klasse wählen.'],
+        [[4], 'Bei „Zeitraum“ „Aktuelles Schuljahr“ einstellen.'],
+        [[5], 'Unten „Bericht“ anklicken, PDF wählen und die Datei speichern.']],
+      tipp: 'Nur nötig, wenn sich der Stundenplan ändert – z. B. einmal pro Halbjahr.' },
+    { id: 'abwesenheiten', titel: 'Abwesenheiten', datei: 'CSV (AbsenceList_….csv)', accept: '.csv,.txt,text/csv,text/plain',
+      wozu: 'Die Fehlzeiten mit Grund und Status (entschuldigt, nicht entschuldigt, offen).',
+      bild: 'aw-webuntis-abwesenheiten.png',
+      wege: [[[1, 2], 'Klassenbuch → Abwesenheiten öffnen.'],
+        [[3], 'Oben bei „Klasse“ die Klasse wählen.'],
+        [[4], 'Bei „Zeitraum“ „Aktuelles Schuljahr“ einstellen.'],
+        [[5], 'Bei „Status“ „- Alle -“ lassen.'],
+        [[6], 'Unten „Berichte“ → CSV wählen und die Datei speichern.']],
+      tipp: 'Für einen neuen Stand einfach wieder exportieren und einlesen: Der Zeitraum wird ersetzt.' },
+  ];
+  const nummer = n => el('span', { class: 'aw-marke', 'aria-hidden': 'true', text: String(n) });
+  const wegeListe = s => el('ol', { class: 'aw-wege' }, s.wege.map(([nr, text]) => el('li', {}, el('span', { class: 'aw-marken' }, nr.map(nummer)), el('span', { text }))));
+  const schuljahrHinweis = () => el('p', { class: 'aw-wichtig-klein' }, L.symbol('warnung'), 'Immer „Aktuelles Schuljahr“ einstellen.');
+
+  function bildGross(s) {
+    L.dialog({ titel: s.titel + ' in WebUntis', knopf: null, abbrechen: 'Schließen', breit: true,
+      inhalt: el('img', { class: 'aw-bild-gross', src: '/static/' + s.bild, alt: 'Bildschirmfoto aus WebUntis: ' + s.titel + ' exportieren' }) });
+  }
+
+  // Bildschirmfoto als Knopf (Klick vergroessert)
+  const bildKnopf = s => el('button', { type: 'button', class: 'aw-bild', title: 'Bild vergrößern', onclick: () => bildGross(s) },
+    el('img', { src: '/static/' + s.bild, alt: 'Bildschirmfoto aus WebUntis: ' + s.titel + ' exportieren', loading: 'lazy' }),
+    el('span', { class: 'aw-lupe' }, L.symbol('auge'), 'vergrößern'));
+
+  // Vor dem Hochladen: Weg in WebUntis mit Bild, dann "Datei wählen …" oder die Datei in den Dialog ziehen.
+  // Liefert die gewaehlte Datei oder null (abgebrochen).
+  async function exportDialog(id) {
+    const s = EXPORTE.find(x => x.id === id);
+    let datei = null;
+    const nehmen = (f, quelle) => {
+      if (!f) return;
+      datei = f;
+      quelle.closest('dialog').dispatchEvent(new Event('cancel'));
+    };
+    const wahl = el('input', { type: 'file', accept: s.accept, hidden: true, onchange: () => nehmen(wahl.files[0], wahl) });
+    const mitDatei = ev => ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes('Files');
+    const zone = el('div', { class: 'aw-export' },
+      el('div', { class: 'aw-anleitung-text' },
+        el('p', { class: 'klein', text: s.wozu }),
+        el('p', { class: 'leise klein' }, 'In WebUntis exportieren (', el('b', { text: s.datei }), '):'),
+        wegeListe(s), schuljahrHinweis(),
+        el('p', { class: 'leise klein', text: s.tipp }),
+        el('div', { class: 'zeile' }, wahl,
+          el('button', { type: 'button', class: 'haupt', onclick: () => wahl.click() }, L.symbol('hoch'), 'Datei wählen …'),
+          el('span', { class: 'leise klein', text: 'oder die Datei hierher ziehen' }))),
+      bildKnopf(s));
+    const offen = L.dialog({ titel: s.titel + ' aus WebUntis einlesen', inhalt: zone, knopf: null, breit: true, fokus: false });
+    const d = zone.closest('dialog');   // der ganze Dialog nimmt gezogene Dateien an
+    d.addEventListener('dragover', ev => { if (mitDatei(ev)) { ev.preventDefault(); zone.classList.add('ziel'); } });
+    d.addEventListener('dragleave', ev => { if (!d.contains(ev.relatedTarget)) zone.classList.remove('ziel'); });
+    d.addEventListener('drop', ev => {
+      if (!mitDatei(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      zone.classList.remove('ziel');
+      nehmen(ev.dataTransfer.files[0], zone);
+    });
+    await offen;
+    return datei;
+  }
+
   // --- Kommentar-Einblendung (Maus: darueberfahren; Tablet: antippen; Tastatur: Fokus) ---
 
   function schliessen() {
@@ -212,7 +293,8 @@ const Abwesenheiten = (() => {
   // --- Ansicht ---
 
   // opt (eigenstaendiges Programm): { eigen: true, leer: () => Element ohne Klassen, oben: (A, neu) => Elemente ueber der
-  // Ansicht (Fuehrung), extra: (A, neu) => weitere Knoepfe, hinweise: false (keine Hinweise zum Einlesen, die stehen in der Fuehrung) }
+  // Ansicht (Fuehrung), extra: (A, neu) => weitere Knoepfe, hinweise: false (keine Hinweise zum Einlesen, die stehen in der Fuehrung),
+  // einlesen: (datei, art) => Datei nach dem Export-Dialog selbst verarbeiten }
   async function zeigen(ort, opt = {}) {
     schliessen();
     eigen = !!opt.eigen;
@@ -233,16 +315,16 @@ const Abwesenheiten = (() => {
     const bis = el('input', { type: 'date', value: A.bis, 'aria-label': 'bis', style: 'width:auto' });
     von.addEventListener('change', () => { zustand.von = von.value; neu(); });
     bis.addEventListener('change', () => { zustand.bis = bis.value; neu(); });
-    const datei = el('input', { type: 'file', accept: '.csv,.txt,text/csv,text/plain', hidden: true, onchange: async () => {
-      const f = datei.files[0];
-      datei.value = '';
-      if (f) { try { await hochladen(f, A.klasse.id, neu); } catch (e) { L.meldung(e.message, true); } }
-    } });
-    const unterricht = el('input', { type: 'file', accept: '.pdf,.csv,.txt,application/pdf,text/csv,text/plain', hidden: true, onchange: async () => {
-      const f = unterricht.files[0];
-      unterricht.value = '';
-      if (f) { try { await unterrichtEinlesen(f, A, neu); } catch (e) { L.meldung(e.message, true); } }
-    } });
+    // Hochladen: erst der Weg in WebUntis mit Bild, dann die Datei. Das Programm (opt.einlesen) erkennt die Art selbst.
+    const einlesen = async art => {
+      const f = await exportDialog(art);
+      if (!f) return;
+      try {
+        if (opt.einlesen) await opt.einlesen(f, art);
+        else if (art === 'unterricht') await unterrichtEinlesen(f, A, neu);
+        else await hochladen(f, A.klasse.id, neu);
+      } catch (e) { L.meldung(e.message, true); }
+    };
     const st = A.schultage;
     const quelle = st
       ? el('span', {}, 'Schultage aus WebUntis („Unterricht der Klasse ' + (st.klasse_datei || A.klasse.name) + '“, ' + st.tage + ' Tage vom ' + kurzDatum(st.von) + ' bis ' + datum(st.bis)
@@ -259,13 +341,13 @@ const Abwesenheiten = (() => {
       opt.oben ? opt.oben(A, neu, K) : null,
       el('div', { class: 'zeile' }, auswahl, el('span', { class: 'zeile', style: 'flex-wrap:nowrap;gap:6px' }, von, el('span', { class: 'leise', text: '–' }), bis),
         (zustand.von || zustand.bis) ? el('button', { type: 'button', class: 'leicht klein', onclick: () => { zustand.von = zustand.bis = ''; neu(); } }, 'Schuljahr bis heute') : null,
-        el('span', { class: 'rechts zeile' }, datei, unterricht, opt.extra ? opt.extra(A, neu) : null,
+        el('span', { class: 'rechts zeile' }, opt.extra ? opt.extra(A, neu) : null,
           el('button', { type: 'button', title: 'WebUntis: Unterricht → Klasse → Bericht (PDF, aktuelles Schuljahr): daraus werden die Schultage übernommen',
-            onclick: () => unterricht.click() }, L.symbol('kalender'), 'Unterrichtstage einlesen'),
+            onclick: () => einlesen('unterricht') }, L.symbol('kalender'), 'Unterrichtstage einlesen'),
           el('button', { type: 'button', disabled: A.tage.length ? null : true, title: 'Die Tabelle mit allen Kommentaren als PDF (A4 quer)',
             onclick: () => L.ansehen('/api/abwesenheiten/bericht.pdf?klasse=' + A.klasse.id + '&von=' + A.von + '&bis=' + A.bis).catch(e => L.meldung(e.message, true)) },
             L.symbol('formular'), 'PDF'),
-          el('button', { type: 'button', class: 'haupt', title: 'WebUntis: Klassenbuch → Abwesenheiten → Berichte → CSV (aktuelles Schuljahr)', onclick: () => datei.click() }, L.symbol('hoch'), 'Abwesenheiten einlesen'))),
+          el('button', { type: 'button', class: 'haupt', title: 'WebUntis: Klassenbuch → Abwesenheiten → Berichte → CSV (aktuelles Schuljahr)', onclick: () => einlesen('abwesenheiten') }, L.symbol('hoch'), 'Abwesenheiten einlesen'))),
       el('p', { class: 'leise klein' }, stand ? stand + ' · ' : '', 'Nur zur Übersicht: Die Anwesenheit wird ausschließlich in WebUntis geführt. Ein neuer Bericht ersetzt den gewählten Zeitraum.'),
       quelle ? el('p', { class: 'leise klein', style: 'margin-top:-6px' }, quelle) : null,
       !A.importe.length && opt.hinweise !== false ? el('div', { class: 'banner klein' }, 'Für ', el('b', { text: A.klasse.name }), ' ist noch kein Bericht eingelesen. In WebUntis unter Klassenbuch → Abwesenheiten die Klasse und den Zeitraum „Aktuelles Schuljahr“ wählen, Status „- Alle -“, dann „Berichte“ → CSV (Datei AbsenceList_….csv) und hier mit „Abwesenheiten einlesen“ hochladen.') : null,
@@ -279,5 +361,5 @@ const Abwesenheiten = (() => {
     if (rahmen) rahmen.scrollLeft = rahmen.scrollWidth;   // die juengsten Tage zuerst sichtbar
   }
 
-  return { zeigen, hochladen, unterrichtEinlesen, zustand };
+  return { zeigen, hochladen, unterrichtEinlesen, zustand, EXPORTE, exportDialog, wegeListe, schuljahrHinweis, bildKnopf };
 })();

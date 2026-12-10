@@ -36,6 +36,10 @@ Schritten entsprechen (Klick vergrößert), und dem Knopf **Datei wählen …**.
 bekommen einen grünen Haken. Die Anleitung lässt sich mit **Anleitung ausblenden** abschalten und über den Knopf
 **Anleitung** oben rechts jederzeit wieder einblenden; die Einstellung bleibt gespeichert.
 
+Auch ohne Anleitung zeigen die Knöpfe **Klassenliste einlesen**, **Unterrichtstage einlesen** und **Abwesenheiten
+einlesen** zuerst den Weg in WebUntis mit dem Bildschirmfoto; dort geht es mit **Datei wählen …** weiter, oder man
+zieht die Datei in dieses Fenster.
+
 Statt **Datei wählen** kann man jede Datei auch einfach ins Fenster ziehen, auch alle drei auf einmal: Das Programm
 erkennt selbst, ob es die Klassenliste, die Unterrichtstage oder die Abwesenheiten sind.
 

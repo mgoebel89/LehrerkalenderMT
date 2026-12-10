@@ -675,6 +675,11 @@ thead .aw-summe { white-space: normal !important; font-size: .85em; line-height:
   color: #fff; font-size: .8rem; padding: 3px 8px; border-radius: 999px; }
 .aw-lupe .symbol { width: 14px; height: 14px; fill: #fff; }
 dialog.breit:has(.aw-bild-gross) { width: min(1500px, calc(100vw - 24px)); }
+/* Export-Dialog vor dem Hochladen: Wege links, Bild rechts; die Datei laesst sich hineinziehen */
+dialog.breit:has(.aw-export) { width: min(1100px, calc(100vw - 24px)); }
+.aw-export { display: grid; grid-template-columns: minmax(240px, 2fr) minmax(0, 3fr); gap: 18px; align-items: start; padding: 10px;
+  border: 2px dashed transparent; border-radius: var(--r); }
+.aw-export.ziel { border-color: var(--blau); background: var(--blau-hell); }
 .aw-bild-gross { display: block; width: 100%; height: auto; border: 1px solid var(--linie); border-radius: var(--r); }
 .aw-klassenwahl { display: grid; gap: 6px; max-height: 50vh; overflow: auto; }
 .aw-klassenwahl label { flex-wrap: nowrap; cursor: pointer; }
@@ -685,7 +690,7 @@ dialog.breit:has(.aw-bild-gross) { width: min(1500px, calc(100vw - 24px)); }
 .aw-ziehen span { font-size: .95rem; font-weight: 400; color: var(--leise); }
 @media (max-width: 900px) {
   .aw-schritte { grid-template-columns: minmax(0, 1fr); }
-  .aw-anleitung { grid-template-columns: minmax(0, 1fr); }
+  .aw-anleitung, .aw-export { grid-template-columns: minmax(0, 1fr); }
   .aw-schritt.spaeter .aw-schritt-inhalt > .klein { display: none; }
 }
 .aw-wichtig { display: flex; gap: 8px; align-items: center; background: #fdf1dc !important; border-color: var(--gelb) !important; color: #6b4500; font-weight: 600; }

@@ -13,35 +13,8 @@ const AW = (() => {
   let aktuell = null;        // {A, K}: was gerade angezeigt wird
   let offen = null;          // in der fertigen Fuehrung aufgeklappter Schritt
 
-  // Wege in WebUntis (Stand WebUntis 2026/27). wege: [Nummern im Bildschirmfoto, Text]; bild: web/aw-webuntis-*.png
-  // (Bildschirmfotos ohne Namen, die roten Nummern entsprechen den Schritten).
-  const SCHRITTE = [
-    { id: 'schueler', titel: 'Klassenliste', datei: 'CSV-Datei', accept: '.csv,.txt,text/csv,text/plain',
-      wozu: 'Legt die Klasse mit allen Schüler*innen an. Nur Name, Vorname und Klasse werden übernommen.',
-      bild: 'aw-webuntis-klassenliste.png',
-      wege: [[[1, 2], 'Stammdaten → Schüler*innen öffnen.'],
-        [[3], 'Oben bei „Klasse“ die Klasse wählen.'],
-        [[4], 'Bei „Schuljahr“ „Aktuelles Schuljahr“ einstellen.'],
-        [[5], 'Unten „Berichte“ → CSV wählen und die Datei speichern.']],
-      tipp: 'Mehrere Klassen in einer Datei gehen auch: Beim Einlesen wählst du die Klassen aus.' },
-    { id: 'unterricht', titel: 'Unterrichtstage', datei: 'PDF (Lesson_….pdf)', accept: '.pdf,.csv,.txt,application/pdf,text/csv,text/plain',
-      wozu: 'Daraus entstehen die Spalten der Liste: jeder Tag, an dem die Klasse Unterricht hat, mit Beginn und Ende.',
-      bild: 'aw-webuntis-unterricht.png',
-      wege: [[[1, 2], 'Unterricht → Klasse öffnen.'],
-        [[3], 'Oben bei „Klassen“ die Klasse wählen.'],
-        [[4], 'Bei „Zeitraum“ „Aktuelles Schuljahr“ einstellen.'],
-        [[5], 'Unten „Bericht“ anklicken, PDF wählen und die Datei speichern.']],
-      tipp: 'Nur nötig, wenn sich der Stundenplan ändert – z. B. einmal pro Halbjahr.' },
-    { id: 'abwesenheiten', titel: 'Abwesenheiten', datei: 'CSV (AbsenceList_….csv)', accept: '.csv,.txt,text/csv,text/plain',
-      wozu: 'Die Fehlzeiten mit Grund und Status (entschuldigt, nicht entschuldigt, offen).',
-      bild: 'aw-webuntis-abwesenheiten.png',
-      wege: [[[1, 2], 'Klassenbuch → Abwesenheiten öffnen.'],
-        [[3], 'Oben bei „Klasse“ die Klasse wählen.'],
-        [[4], 'Bei „Zeitraum“ „Aktuelles Schuljahr“ einstellen.'],
-        [[5], 'Bei „Status“ „- Alle -“ lassen.'],
-        [[6], 'Unten „Berichte“ → CSV wählen und die Datei speichern.']],
-      tipp: 'Für einen neuen Stand einfach wieder exportieren und einlesen: Der Zeitraum wird ersetzt.' },
-  ];
+  // Schritte der Fuehrung: die drei Exporte aus WebUntis (Wege und Bilder in abwesenheiten.js)
+  const SCHRITTE = Abwesenheiten.EXPORTE;
   const WICHTIG = 'Wichtig: Bei allen drei Exporten in WebUntis als Zeitraum bzw. Schuljahr „Aktuelles Schuljahr“ einstellen.';
 
   const datum = iso => iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4) : '';
@@ -147,27 +120,17 @@ const AW = (() => {
     };
   }
 
-  const nummer = n => el('span', { class: 'aw-marke', 'aria-hidden': 'true', text: String(n) });
-
-  function bildGross(s) {
-    L.dialog({ titel: s.titel + ' in WebUntis', knopf: null, abbrechen: 'Schließen', breit: true,
-      inhalt: el('img', { class: 'aw-bild-gross', src: '/static/' + s.bild, alt: 'Bildschirmfoto aus WebUntis: ' + s.titel + ' exportieren' }) });
-  }
-
   // Anleitung zu einem Schritt: nummerierte Wege wie im Bildschirmfoto, daneben das Bild (Klick vergroessert)
   function anleitung(s, i, jetzt) {
     return el('div', { class: 'aw-anleitung' },
       el('div', { class: 'aw-anleitung-text' },
         el('h3', { text: 'Schritt ' + (i + 1) + ': ' + s.titel + ' aus WebUntis' }),
-        el('ol', { class: 'aw-wege' }, s.wege.map(([nr, text]) => el('li', {}, el('span', { class: 'aw-marken' }, nr.map(nummer)), el('span', { text })))),
-        el('p', { class: 'aw-wichtig-klein' }, L.symbol('warnung'), 'Immer „Aktuelles Schuljahr“ einstellen.'),
+        Abwesenheiten.wegeListe(s), Abwesenheiten.schuljahrHinweis(),
         el('p', { class: 'leise klein', text: s.tipp }),
         el('div', { class: 'zeile' },
           el('button', { type: 'button', class: jetzt ? 'haupt' : null, onclick: () => waehlen(s.accept, s.id) }, L.symbol('hoch'), jetzt ? 'Datei wählen …' : 'Neu einlesen …'),
           el('span', { class: 'leise klein', text: 'oder die Datei einfach in dieses Fenster ziehen' }))),
-      el('button', { type: 'button', class: 'aw-bild', title: 'Bild vergrößern', onclick: () => bildGross(s) },
-        el('img', { src: '/static/' + s.bild, alt: 'Bildschirmfoto aus WebUntis: ' + s.titel + ' exportieren', loading: 'lazy' }),
-        el('span', { class: 'aw-lupe' }, L.symbol('auge'), 'vergrößern')));
+      Abwesenheiten.bildKnopf(s));
   }
 
   function fuehrungKarte(A) {
@@ -232,8 +195,10 @@ const AW = (() => {
       aktuell = { A, K };
       return fuehrung ? fuehrungKarte(A) : null;
     },
-    extra: () => el('button', { type: 'button', title: 'Klassenliste aus WebUntis (CSV): legt Klassen an bzw. aktualisiert sie', onclick: () => waehlen(SCHRITTE[0].accept, 'schueler') },
+    extra: () => el('button', { type: 'button', title: 'Klassenliste aus WebUntis (CSV): legt Klassen an bzw. aktualisiert sie',
+      onclick: async () => { const f = await Abwesenheiten.exportDialog('schueler'); if (f) await verarbeiten(f, 'schueler'); } },
       L.symbol('klassen'), 'Klassenliste einlesen'),
+    einlesen: (f, art) => verarbeiten(f, art),   // erkennt die Art selbst (falsche Datei landet im richtigen Schritt)
   };
 
   let ladeVorgang = Promise.resolve();
@@ -287,7 +252,7 @@ const AW = (() => {
     const z = document.getElementById('ziehen');
     let tiefe = 0;
     const mitDatei = ev => ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes('Files');
-    window.addEventListener('dragenter', ev => { if (!mitDatei(ev)) return; ev.preventDefault(); tiefe++; z.hidden = false; });
+    window.addEventListener('dragenter', ev => { if (!mitDatei(ev)) return; ev.preventDefault(); tiefe++; z.hidden = !!document.querySelector('dialog[open]'); });
     window.addEventListener('dragleave', ev => { if (!mitDatei(ev)) return; tiefe = Math.max(0, tiefe - 1); if (!tiefe) z.hidden = true; });
     window.addEventListener('dragover', ev => { if (mitDatei(ev)) ev.preventDefault(); });
     window.addEventListener('drop', async ev => {
