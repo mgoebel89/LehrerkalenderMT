@@ -10,7 +10,9 @@ Datenordner (paperless.key, nur fuer den Dienst lesbar), NICHT in der Datenbank:
 enthaelt den Token damit nicht lesbar. Nach "Sicherung einspielen" auf einer anderen Instanz muss jede Lehrkraft ihr
 Paperless neu verbinden.
 
-Erreichbarkeit: Steht Paperless im Heimnetz, laeuft die Verbindung ueber das VPN des Containers (Admin > System > VPN,
+Erreichbarkeit: Steht Paperless im Heimnetz, gibt es zwei Wege. (1) WireGuard je Lehrkraft (0.38.0, app/tunnel.py):
+die Lehrkraft hinterlegt hier eine WireGuard-Datei ihres Routers, die Aufrufe laufen durch ihren eigenen Tunnel; der
+Admin muss das unter Admin > System erlauben. (2) Nur im Schulbetrieb: das VPN des Containers (Admin > System > VPN,
 "Weitere Ziele ueber das VPN").
 """
 import base64
@@ -22,6 +24,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+
+from . import tunnel
 
 TIMEOUT = 20          # Sekunden; Uploads und Vorschauen dauern laenger als eine Liste
 MAX_SEITEN = 20       # Deckel beim Durchblaettern der Stammlisten (je 100)
@@ -117,27 +121,46 @@ def konfig(con, lid, daten_dir):
     except Exception:
         raise PaperlessFehler("Die Paperless-Verbindung ist hier nicht lesbar (z. B. nach dem Einspielen einer Sicherung). "
                               "Bitte unter Einstellungen › Konto neu verbinden.")
-    return {"url": k.get("url", ""), "token": k.get("token", ""), "tags": _zahlen(k.get("tags")),
-            "upload_tag": _zahl(k.get("upload_tag")), "pfad": _zahl(k.get("pfad"))}
+    aus = {"url": k.get("url", ""), "token": k.get("token", ""), "tags": _zahlen(k.get("tags")),
+           "upload_tag": _zahl(k.get("upload_tag")), "pfad": _zahl(k.get("pfad")), "wg": k.get("wg") or None}
+    if aus["wg"]:
+        # Laufzeit-Angaben fuer _anfrage (werden nicht gespeichert)
+        aus["_tunnel"] = (lid, daten_dir) if tunnel.erlaubt(con) else "aus"
+    return aus
 
 
 def konfig_oeffentlich(con, lid, daten_dir):
     """Fuer die Oberflaeche: alles ausser dem Token."""
+    wg = {"erlaubt": tunnel.erlaubt(con), "vorhanden": tunnel.vorhanden()}
     try:
         k = konfig(con, lid, daten_dir)
     except PaperlessFehler as f:
-        return {"verbunden": False, "fehler": str(f)}
+        # nicht lesbar (z. B. nach dem Umzug per Sicherung): zum Neu-Verbinden auch den Weg ueber WireGuard anbieten
+        return {"verbunden": False, "fehler": str(f), "wireguard": wg}
     if not k:
-        return {"verbunden": False}
-    return {"verbunden": True, "url": k["url"], "tags": k["tags"], "upload_tag": k["upload_tag"], "pfad": k["pfad"]}
+        return {"verbunden": False, "wireguard": wg}
+    if k["wg"]:
+        wg.update(tunnel.sicht(k["wg"]), zustand=tunnel.zustand(lid))
+    return {"verbunden": True, "url": k["url"], "tags": k["tags"], "upload_tag": k["upload_tag"], "pfad": k["pfad"], "wireguard": wg}
 
 
 def konfig_speichern(con, lid, daten_dir, daten, aufruf=None):
-    """URL und Token (leer = bisheriger), Anzeige-Tags, Upload-Tag, Speicherpfad. Prueft die Verbindung vorher."""
+    """URL und Token (leer = bisheriger), Anzeige-Tags, Upload-Tag, Speicherpfad, WireGuard (wireguard: Inhalt der Datei,
+    wireguard_entfernen: true; ohne beides bleibt die bisherige). Prueft die Verbindung vorher."""
     try:
         alt = konfig(con, lid, daten_dir) or {}
     except PaperlessFehler:
         alt = {}
+    wg = alt.get("wg")
+    if daten.get("wireguard_entfernen"):
+        wg = None
+    elif daten.get("wireguard"):
+        if not tunnel.erlaubt(con):
+            raise PaperlessFehler("WireGuard für Paperless ist hier nicht freigegeben (Admin › System).")
+        try:
+            wg = tunnel.einlesen(daten["wireguard"])
+        except tunnel.TunnelFehler as f:
+            raise PaperlessFehler(str(f))
     url = adresse_pruefen(daten.get("url"))
     token = (daten.get("token") or "").strip()
     if not token:
@@ -147,14 +170,18 @@ def konfig_speichern(con, lid, daten_dir, daten, aufruf=None):
     if not re.fullmatch(r"[A-Za-z0-9._-]{8,200}", token):
         raise PaperlessFehler("Der API-Token sieht nicht richtig aus (Buchstaben und Ziffern, aus Paperless kopieren).")
     k = {"url": url, "token": token, "tags": _zahlen(daten.get("tags")), "upload_tag": _zahl(daten.get("upload_tag")),
-         "pfad": _zahl(daten.get("pfad"))}
-    anzahl = testen(k, aufruf)
+         "pfad": _zahl(daten.get("pfad")), "wg": wg}
+    pruefung = dict(k, _tunnel=((lid, daten_dir) if tunnel.erlaubt(con) else "aus") if wg else None)
+    anzahl = testen(pruefung, aufruf)
     con.execute("UPDATE lehrkraft SET paperless = ? WHERE id = ?", (_verschluesseln(daten_dir, k), lid))
+    if not wg:
+        tunnel.beenden(lid)
     return anzahl
 
 
 def konfig_loeschen(con, lid):
     con.execute("UPDATE lehrkraft SET paperless = NULL WHERE id = ?", (lid,))
+    tunnel.beenden(lid)
 
 
 def verbunden(con, lid):
@@ -178,8 +205,18 @@ def _anfrage(k, methode, pfad, parameter=None, json_inhalt=None, roh=None, typ=N
         inhalt = roh
         kopf["Content-Type"] = typ
     req = urllib.request.Request(url, data=inhalt, method=methode, headers=kopf)
+    oeffnen, lid = urllib.request.urlopen, None
+    if k.get("_tunnel") == "aus":
+        raise PaperlessFehler("Dein Paperless läuft über WireGuard, das der Admin ausgeschaltet hat (Admin › System). "
+                              "Bitte beim Admin nachfragen oder unter Einstellungen › Konto ohne WireGuard verbinden.", 502)
+    if k.get("_tunnel"):
+        lid, daten_dir = k["_tunnel"]
+        try:
+            oeffnen = tunnel.oeffner(tunnel.proxy(lid, tunnel.pruefen(k["wg"]), daten_dir)).open
+        except tunnel.TunnelFehler as f:
+            raise PaperlessFehler(str(f), 502)
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        with oeffnen(req, timeout=TIMEOUT) as r:
             return r.status, r.read(), r.headers
     except urllib.error.HTTPError as e:
         try:
@@ -193,8 +230,21 @@ def _anfrage(k, methode, pfad, parameter=None, json_inhalt=None, roh=None, typ=N
         raise PaperlessFehler("Paperless meldet %d: %s" % (e.code, text.strip() or e.reason), 502)
     except (urllib.error.URLError, OSError, ValueError) as e:
         grund = getattr(e, "reason", e)
-        raise PaperlessFehler("Paperless ist nicht erreichbar (%s). Steht es im Heimnetz: läuft das VPN, und ist die "
-                              "Adresse unter Admin › System › VPN als Ziel eingetragen?" % grund, 502)
+        if lid is not None:
+            raise PaperlessFehler(_tunnel_meldung(lid, k, grund), 502)
+        raise PaperlessFehler("Paperless ist nicht erreichbar (%s). Steht es im Heimnetz: Dort braucht es WireGuard "
+                              "(Einstellungen › Konto › Dokumente, wenn der Admin es freigegeben hat) oder im Schulbetrieb "
+                              "das VPN des Containers mit Paperless als Ziel (Admin › System › VPN)." % grund, 502)
+
+
+def _tunnel_meldung(lid, k, grund):
+    z = tunnel.zustand(lid)
+    if z.get("laeuft") and z.get("handshake_vor_s") is None:
+        return ("Keine WireGuard-Verbindung zu %s: Die Gegenstelle antwortet nicht. Prüfen: Ist die WireGuard-Verbindung "
+                "im Router eingeschaltet, stimmt die Adresse (z. B. MyFRITZ), und hat der Anschluss eine eigene IPv4-Adresse "
+                "(kein DS-Lite)?" % k["wg"]["endpoint"])
+    return ("Paperless ist über WireGuard nicht erreichbar (%s). Der Tunnel steht; stimmt die Adresse von Paperless im "
+            "Heimnetz (%s), und läuft Paperless?" % (grund, k["url"]))
 
 
 def _json(k, methode, pfad, **mehr):

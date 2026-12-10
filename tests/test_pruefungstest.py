@@ -293,7 +293,7 @@ class Ersatz(Basis):
 
 
 class EigeneWerte(Basis):
-    """Eigene Werte statt Wertesatz im Papiertest (0.37.2)."""
+    """Eigene Werte statt Wertesatz im Papiertest (0.38.2)."""
 
     def test_eigene_werte(self):
         self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": self.heizung, "werte": {"ub": "20", "p": "40,5"}}], druck={"varianten": 2})

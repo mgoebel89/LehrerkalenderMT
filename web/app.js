@@ -4,7 +4,7 @@
 // Admin (admin.js).
 const el = L.el;
 const inhalt = document.getElementById('inhalt');
-const S = { konto: null, update: null };
+const S = { konto: null, update: null, pflicht2f: false };
 
 const BEREICHE = Rahmen.BEREICHE;   // Bereiche der Seitenleiste: web/rahmen.js (auch fuer die Unterrichtsbesuche)
 
@@ -187,14 +187,16 @@ function kontoZeigen(ort) {
       el('div', { class: 'karte stapel' },
         el('div', { class: 'zeile' }, el('h2', { text: 'Zweiter Faktor' }),
           el('span', { class: 'rechts' }, el('span', { class: 'chip ' + (k.zweiter_faktor ? 'gruen' : ''), text: k.zweiter_faktor ? 'an' : 'aus' }))),
-        el('p', { class: 'leise klein', text: 'Nach dem Passwort zusätzlich ein Code aus einer Authenticator-App auf deinem Handy (z. B. Microsoft oder Google Authenticator, Aegis). Freiwillig, aber empfohlen, weil hier Noten liegen.' }),
+        el('p', { class: 'leise klein', text: 'Nach dem Passwort zusätzlich ein Code aus einer Authenticator-App auf deinem Handy (z. B. Microsoft oder Google Authenticator, Aegis). ' +
+          (S.pflicht2f ? 'Hier Pflicht, weil der Lehrerkalender aus dem Internet erreichbar ist. Handy verloren: mit einem Ersatzcode anmelden oder den Admin bitten, den zweiten Faktor zurückzusetzen.'
+            : 'Freiwillig, aber empfohlen, weil hier Noten liegen.') }),
         k.zweiter_faktor
           ? el('div', { class: 'stapel', style: 'gap:8px' },
               el('p', { class: 'klein', text: 'Noch ' + k.ersatzcodes_uebrig + ' Ersatzcodes übrig.' }),
               el('div', { class: 'zeile' },
                 el('button', { type: 'button', onclick: ersatzcodesErneuern }, L.symbol('refresh'), 'Neue Ersatzcodes'),
-                el('button', { type: 'button', class: 'warnen', onclick: faktorAus }, 'Ausschalten')))
-          : el('div', {}, el('button', { type: 'button', class: 'haupt', onclick: faktorEin }, L.symbol('schloss'), 'Einschalten'))),
+                S.pflicht2f ? null : el('button', { type: 'button', class: 'warnen', onclick: faktorAus }, 'Ausschalten')))
+          : el('div', {}, el('button', { type: 'button', class: 'haupt', onclick: () => faktorEin() }, L.symbol('schloss'), 'Einschalten'))),
       Formulare.unterschriftKarte(),
       ubKarte(),
       Dokumente.kontoKarte()));
@@ -218,23 +220,35 @@ function ubKarte() {
       an ? el('a', { class: 'knopf', href: '/unterrichtsbesuche' }, L.symbol('extern'), 'Öffnen') : null));
 }
 
-async function faktorEin() {
+// pflicht: direkt nach der Anmeldung, wenn der zweite Faktor verlangt wird (Betrieb im Internet); ohne Abbrechen
+async function faktorEin(pflicht) {
   let start;
-  try { start = await L.api('POST', '/api/zweiter-faktor/beginnen', {}); } catch (e) { L.meldung(e.message, true); return; }
+  try { start = await L.api('POST', '/api/zweiter-faktor/beginnen', {}); } catch (e) {
+    if (pflicht) { location.href = '/anmelden'; return false; }
+    L.meldung(e.message, true); return false;
+  }
   const code = el('input', { inputmode: 'numeric', autocomplete: 'one-time-code', placeholder: '123456' });
   const r = await L.dialog({
-    titel: 'Zweiten Faktor einschalten', knopf: 'Einschalten',
+    titel: pflicht ? 'Zweiten Faktor einrichten' : 'Zweiten Faktor einschalten', knopf: 'Einschalten',
+    abbrechen: pflicht ? null : undefined,
+    weitere: pflicht ? [{ text: 'Abmelden', speichern: async () => {
+      try { await L.api('POST', '/api/abmelden', {}); } catch (e) { /* trotzdem weg */ }
+      location.href = '/anmelden';
+      return new Promise(() => {});   // bis die Anmeldeseite da ist
+    } }] : [],
     inhalt: el('div', { class: 'stapel', style: 'gap:10px' },
+      pflicht ? el('p', { class: 'banner', text: 'Der Lehrerkalender ist aus dem Internet erreichbar. Deshalb braucht jedes Konto neben dem Passwort einen Code aus einer Authenticator-App auf dem Handy (z. B. Microsoft oder Google Authenticator, Aegis). Einmal einrichten, danach fragt die Anmeldung nach dem Code.' }) : null,
       el('p', { class: 'klein', text: '1. Authenticator-App öffnen und diesen QR-Code scannen:' }),
       el('img', { class: 'qr-bild', alt: 'QR-Code für die Authenticator-App', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(start.qr) }),
       el('p', { class: 'leise klein' }, 'Ohne Kamera: Schlüssel von Hand eingeben: ', el('span', { class: 'mono', style: 'word-break:break-all', text: start.geheimnis })),
       L.feld('2. Den Code aus der App eingeben', code)),
     speichern: () => L.api('POST', '/api/zweiter-faktor/einschalten', { geheimnis: start.geheimnis, code: code.value }),
   });
-  if (!r) return;
+  if (!r) return false;
   S.konto = r.konto;
   await ersatzcodesZeigen(r.ersatzcodes);
-  zeigen();
+  if (!pflicht) zeigen();
+  return true;
 }
 
 function ersatzcodesZeigen(codes) {
@@ -298,6 +312,7 @@ document.getElementById('abmelden').addEventListener('click', async () => {
     S.konto = ich.konto;
     S.update = ich.update;
     S.schule = ich.schule;
+    S.pflicht2f = !!ich.zwei_faktor_pflicht;
   } catch (e) {
     location.href = '/anmelden';
     return;
@@ -310,6 +325,7 @@ document.getElementById('abmelden').addEventListener('click', async () => {
     logo.hidden = false;
   }
   while (S.konto.pw_vorlaeufig) await eigenesPasswort();
+  while (S.pflicht2f && !S.konto.zweiter_faktor) { if ((await faktorEin(true)) === false && !S.konto.zweiter_faktor) await new Promise(f => setTimeout(f, 300)); }
   window.addEventListener('hashchange', zeigen);
   zeigen();
 })();

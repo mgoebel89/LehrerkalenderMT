@@ -21,7 +21,8 @@ from . import VERSION, db
 STAND_DIR = os.environ.get("LEHRERKALENDER_UPDATE_DIR", "/var/lib/lehrerkalender-update")
 EINHEIT = os.environ.get("LEHRERKALENDER_UPDATE_EINHEIT", "/etc/systemd/system/lehrerkalender-update-ausfuehren.path")
 ARTEN = ("pruefen", "ausfuehren")
-SICHERUNG = re.compile(r"vor-(?:update|wiederherstellung)-[0-9_-]+\.zip")
+# Abgelegte Sicherungen: vor-<art>-JJJJ-MM-TT_HH-MM-SS.zip, art wie bei sicherung_ablegen
+SICHERUNG = re.compile(r"vor-(?:update|wiederherstellung|konto-loeschen)-([0-9_-]+)\.zip")
 
 
 class UpdateFehler(Exception):
@@ -44,13 +45,20 @@ def _protokoll():
         return ""
 
 
+def _zeitpunkt(name):
+    """Zeitstempel aus dem Dateinamen (JJJJ-MM-TT_HH-MM-SS), unabhaengig von der Art davor."""
+    return SICHERUNG.fullmatch(name).group(1)
+
+
 def sicherungen(daten_dir):
+    """Abgelegte Sicherungen aller Arten, neueste zuerst (nach Zeitstempel, nicht nach Art)."""
     ordner = os.path.join(daten_dir, "sicherungen")
     try:
         namen = [n for n in os.listdir(ordner) if SICHERUNG.fullmatch(n)]
     except OSError:
         return []
-    return [{"name": n, "groesse": os.path.getsize(os.path.join(ordner, n))} for n in sorted(namen, reverse=True)]
+    namen.sort(key=lambda n: (_zeitpunkt(n), n), reverse=True)
+    return [{"name": n, "groesse": os.path.getsize(os.path.join(ordner, n))} for n in namen]
 
 
 def eingerichtet():
@@ -129,8 +137,9 @@ def sicherung(con):
 
 
 def sicherung_ablegen(con, daten_dir, behalten=5, art="update"):
-    """Sicherung vor einem Update oder dem Einspielen einer Sicherung (Konsole: lehrerkalender sicherung).
-    Die aeltesten ueber `behalten` werden geloescht."""
+    """Sicherung vor einem Update, dem Einspielen einer Sicherung oder dem Loeschen eines Kontos
+    (art="update" | "wiederherstellung" | "konto-loeschen"; Konsole: lehrerkalender sicherung).
+    Ueber alle Arten zusammen bleiben die neuesten `behalten`, aeltere werden geloescht."""
     ordner = os.path.join(daten_dir, "sicherungen")
     os.makedirs(ordner, mode=0o750, exist_ok=True)
     ziel = os.path.join(ordner, "vor-%s-%s.zip" % (art, db.jetzt()[:19].replace("T", "_").replace(":", "-")))

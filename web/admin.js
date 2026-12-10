@@ -633,7 +633,8 @@ const Admin = (() => {
   // --- System: Update, Sicherung, VPN (vpn.js), Protokoll ---
 
   async function system() {
-    const [u, p, kol] = await Promise.all([L.api('GET', '/api/admin/update'), L.api('GET', '/api/admin/protokoll'), L.api('GET', '/api/admin/kollegium')]);
+    const [u, p, kol, wg] = await Promise.all([L.api('GET', '/api/admin/update'), L.api('GET', '/api/admin/protokoll'), L.api('GET', '/api/admin/kollegium'),
+      L.api('GET', '/api/admin/wireguard')]);
     const pruefung = u.pruefung || {};
     L.setzen(ort,
       kopf('System'),
@@ -655,7 +656,8 @@ const Admin = (() => {
           einspielenTeil(),
           u.sicherungen.length ? el('div', { class: 'stapel', style: 'gap:4px' }, u.sicherungen.map(s =>
             el('a', { href: '/api/admin/update/sicherung/' + s.name, class: 'klein', text: s.name + ' (' + Math.round(s.groesse / 1024) + ' KB)' }))) : null)),
-      Vpn.karte(),
+      wg.betrieb === 'internet' ? null : Vpn.karte(),   // im Internet kein VPN fuer den Container
+      wireguardKarte(wg),
       kollegiumKarte(kol),
       el('div', { class: 'karte stapel' },
         el('h2', { text: 'Änderungsprotokoll' }),
@@ -665,6 +667,30 @@ const Admin = (() => {
           el('td', { class: 'leise klein', text: Object.entries(z.daten).filter(([, v]) => v !== null && v !== undefined && v !== '')
             .map(([k, v]) => k + ': ' + (Array.isArray(v) ? v.join(', ') : v)).join(' · ') }))))))
           : el('p', { class: 'leise', text: 'Noch keine Änderungen.' })));
+  }
+
+  // --- WireGuard je Lehrkraft fuer Paperless (0.38.0), siehe app/tunnel.py: Vorgabe aus ---
+  function wireguardKarte(w) {
+    const umschalten = async () => {
+      if (!w.an) {
+        const ja = await L.dialog({ titel: 'WireGuard für Paperless erlauben?', knopf: 'Erlauben',
+          inhalt: el('div', { class: 'stapel', style: 'gap:8px' },
+            el('p', { text: 'Jede Lehrkraft kann dann unter Einstellungen › Konto eine WireGuard-Verbindung zu ihrem Heimnetz hinterlegen (z. B. die Datei aus der Fritzbox), damit der Lehrerkalender ihr eigenes Paperless erreicht.' }),
+            el('p', { text: 'Jede Verbindung gilt nur für die Paperless-Aufrufe dieser Lehrkraft und nur nach außen: Aus dem Heimnetz kommt niemand in den Container. Schlüssel liegen verschlüsselt beim Konto; du siehst sie nicht.' }),
+            el('p', { class: 'leise klein', text: 'Ausschalten beendet alle Verbindungen sofort; die hinterlegten Dateien bleiben, bis die Lehrkräfte sie entfernen.' })),
+          speichern: () => true });
+        if (!ja) return;
+      }
+      try { await L.api('POST', '/api/admin/wireguard', { an: !w.an }); L.meldung(w.an ? 'WireGuard für Paperless ausgeschaltet.' : 'WireGuard für Paperless erlaubt.'); system(); }
+      catch (e) { L.meldung(e.message, true); }
+    };
+    return el('div', { class: 'karte stapel' },
+      el('div', { class: 'zeile' }, el('h2', { text: 'WireGuard für Paperless' }),
+        el('span', { class: 'chip ' + (w.an ? 'gruen' : ''), text: w.an ? 'erlaubt' : 'aus' })),
+      el('p', { class: 'leise klein', text: 'Lehrkräfte verbinden den Lehrerkalender über ihre eigene WireGuard-Verbindung mit ihrem Paperless zuhause. ' +
+        (w.betrieb === 'internet' ? 'Im Betrieb im Internet ist das der einzige Weg zu einem Paperless im Heimnetz.' : 'Unabhängig vom VPN des Containers.') }),
+      w.vorhanden ? null : el('div', { class: 'banner warnung klein', text: 'Im Container fehlt noch das Programm wireproxy. Es kommt mit dem nächsten Update („Jetzt aktualisieren“).' }),
+      el('div', {}, el('button', { type: 'button', class: w.an ? '' : 'haupt', onclick: umschalten }, w.an ? 'Ausschalten' : 'Erlauben …')));
   }
 
   // --- Teilen im Kollegium (Stufe E), siehe app/kollegium.py: Vorgabe aus, erst nach Freigabe einschalten ---

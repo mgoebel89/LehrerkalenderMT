@@ -1,4 +1,5 @@
 # Lehrerkalender MT Webseite: https://<container> (Port 443); http (Port 80) leitet um und liefert /ca.crt.
+# Im Internet (/etc/lehrerkalender/betrieb.env): nur http auf LEHRERKALENDER_HTTP_PORT, HTTPS macht der Proxy.
 [Unit]
 Description=Lehrerkalender MT Webseite
 After=network-online.target
@@ -10,6 +11,8 @@ Group=lehrerkalender
 WorkingDirectory=/opt/lehrerkalender
 Environment=LEHRERKALENDER_DATEN=/var/lib/lehrerkalender
 Environment=PYTHONUNBUFFERED=1
+# Betrieb im Internet hinter einem Proxy (install.sh --internet): Proxy-Adresse, Domain, Port
+EnvironmentFile=-/etc/lehrerkalender/betrieb.env
 # Zertifikat vor jedem Start pruefen bzw. erneuern; "+" = als root, "-" = Fehler stoppt den Start nicht (dann HTTP)
 ExecStartPre=-+/usr/local/sbin/lehrerkalender-tls
 ExecStart=/usr/bin/python3 -m app.server
