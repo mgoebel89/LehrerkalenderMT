@@ -13,6 +13,7 @@ Stand 06.12.2026, Version 0.38.2. Die Planung (vier Stufen) liegt als Planungsse
 | – | Variable Ersatzwerte für Folgeaufgaben (README D3d) | 0.37.0 |
 | – | LaTeX-Vorschau im Frage-Editor (README D3e) | 0.37.1 |
 | – | Papiertest mit eigenen Werten (README D3f) | 0.38.2 |
+| – | Papiertest: Thema als eigene Tabelle, Aufgaben nie über zwei Seiten (README D3g) | 0.38.6 |
 
 ## Offen
 

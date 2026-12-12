@@ -209,6 +209,42 @@ class Ausgaben(Basis):
         with self.assertRaisesRegex(pruefungstest.TestFehler, "keine Aufgaben"):
             pruefungstest.papier_pdf(self.con, self.k, self.pid, "test")
 
+    def test_thema_als_tabelle_aufgaben_nicht_geteilt(self):
+        """Jedes Thema ist eine Tabelle (Thema-Zeile, Spaltenkopf, Aufgaben); umgebrochen wird nur zwischen Aufgaben,
+        auf der Folgeseite steht "Thema: … (Fortsetzung)". Nur eine Aufgabe hoeher als eine Seite wird geteilt."""
+        with db.transaktion(self.con):
+            ids = [fragen.aufgabe_speichern(self.con, self.k, {
+                "kategorie_id": self.kat, "name": "MC %d" % n, "teile": [
+                    {"typ": "multichoice", "text": "<p>Frage%02d: Welche Aussage zur Schutzklasse ist richtig? Bitte lesen Sie "
+                     "alle Antworten sorgfältig durch.</p>" % n, "punkte": 1, "daten": {
+                         "einzeln": True, "mischen": False, "nummerierung": "abc", "antworten": [
+                             {"text": "Antwort%02d%s mit etwas mehr Text, damit die Aufgabe Platz braucht" % (n, x),
+                              "anteil": 100 if x == "w" else 0} for x in "wxyz"]}}]}) for n in range(1, 15)]
+            riese = fragen.aufgabe_speichern(self.con, self.k, {
+                "kategorie_id": self.kat, "name": "Riese", "teile": [
+                    {"typ": "freitext", "text": "".join("<p>Riesenzeile %d</p>" % i for i in range(70)), "punkte": 5, "daten": {}}]})
+        self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": ids[0]},
+                                  {"art": "thema", "text": "<p>Schutzklassen und Schutzarten</p><p>Lesen Sie den Text.</p>"}]
+                       + [{"art": "aufgabe", "aufgabe_id": i} for i in ids[1:]]
+                       + [{"art": "thema", "text": "<p>Großes Thema</p>"}, {"art": "aufgabe", "aufgabe_id": riese}],
+                       druck={"deckblatt": False, "antwort": "linien:4"})
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "test")
+        seiten = self.text(pdf)
+        self.assertGreater(len(seiten), 3)
+        for n in range(1, 15):
+            seite = [s for s in seiten if "Frage%02d" % n in s]
+            self.assertEqual(len(seite), 1, n)
+            for x in "wxyz":                                  # alle Antworten auf derselben Seite wie die Frage
+                self.assertIn("Antwort%02d%s" % (n, x), seite[0], n)
+        weiter = [s for s in seiten if "(Fortsetzung)" in s]
+        self.assertTrue(weiter)
+        self.assertTrue(all("Schutzklassen und Schutzarten (Fortsetzung)" in " ".join(s.split()) or "Großes Thema" in s for s in weiter))
+        for s in seiten:                                      # jede Seite mit Aufgaben hat den Spaltenkopf
+            if "Frage" in s or "Riesenzeile" in s:
+                self.assertIn("Punkte", s)
+        self.assertEqual(sum(1 for s in seiten if "Lesen Sie den Text." in s), 1)   # Ausgangstext nur einmal
+        self.assertTrue(any("Riesenzeile 0" in s for s in seiten) and any("Riesenzeile 69" in s for s in seiten))
+
 
 class Ersatz(Basis):
     """Ersatzwerte fuer Folgeaufgaben (0.37.0): wer IC aus a) nicht hat, rechnet in b) mit einem gerundeten Ersatzwert."""

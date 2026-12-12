@@ -660,21 +660,105 @@ def _zerlegen(fluss):
     return aus
 
 
-def _zeilen_stil(befehle):
-    return TableStyle([("BOX", (0, 0), (-1, -1), 0.8, LINIE), ("LINEBELOW", (0, 0), (-1, 0), 0.8, LINIE),
-                       ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-                       ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-                       ("TOPPADDING", (0, 0), (-1, 0), 3), ("BOTTOMPADDING", (0, 0), (-1, 0), 3),
-                       ("LINEBELOW", (0, "splitlast"), (-1, "splitlast"), 0.8, LINIE)] + befehle)
+THEMA_GRAU = colors.Color(0.93, 0.95, 0.98)
 
 
-def thema_block(st, wandler, text, breite):
+def _thema_titel(text, laenge=90):
+    """Kurzer Titel eines Themas fuer die Folgeseite: erste Zeile des Ausgangstextes ohne Auszeichnung."""
+    roh = re.sub(r"<(br|/p|/div|/li|/h\d)[^>]*>", "\n", text or "", flags=re.I)
+    roh = html.unescape(re.sub(r"<[^>]+>", "", roh))
+    zeile = next((z.strip() for z in roh.split("\n") if z.strip()), "")
+    return zeile if len(zeile) <= laenge else zeile[:laenge - 1].rstrip() + "…"
+
+
+def thema_kopf(st, wandler, text, breite):
+    """Graue Thema-Zeile ueber dem Spaltenkopf: "Thema" und der Ausgangstext (mit Bildern)."""
     innen = _zerlegen(wandler(text, breite - 8)) or [_p("", st["p"])]
     daten = [[_p("<b>Thema</b>", ParagraphStyle("th", parent=st["p"], fontSize=12, leading=14, spaceAfter=0))]] + [[f] for f in innen]
-    t = Table(daten, colWidths=[breite], repeatRows=1, splitInRow=1)
-    t.setStyle(_zeilen_stil([("LINEBELOW", (0, 0), (-1, 0), 0, colors.white), ("TOPPADDING", (0, 1), (-1, 1), 2),
-                             ("BOTTOMPADDING", (0, -1), (-1, -1), 4)]))
-    return [t, Spacer(1, 5 * mm)]
+    t = Table(daten, colWidths=[breite])
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, LINIE), ("BACKGROUND", (0, 0), (-1, -1), THEMA_GRAU),
+                           ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                           ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                           ("TOPPADDING", (0, 0), (-1, 0), 3), ("TOPPADDING", (0, 1), (-1, 1), 2), ("BOTTOMPADDING", (0, -1), (-1, -1), 4)]))
+    return t
+
+
+def thema_weiter(st, text, breite):
+    """Thema-Zeile auf der Folgeseite: nur der Titel mit "(Fortsetzung)"."""
+    titel = _thema_titel(text)
+    t = Table([[_p("<b>Thema</b>" + (": " + esc(titel) if titel else "") + " <i>(Fortsetzung)</i>", st["zelle"])]], colWidths=[breite])
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, LINIE), ("BACKGROUND", (0, 0), (-1, -1), THEMA_GRAU),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                           ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+    return t
+
+
+def _spalten(breite):
+    return [NR, BU, breite - NR - BU - SOLL - IST, SOLL, IST]
+
+
+def spaltenkopf(st, breite):
+    t = Table([[_p("Nr", st["kopf"]), _p("Aufgabe", st["kopf"]), "", _p("Punkte soll", st["kopf"]), _p("Punkte ist", st["kopf"])]],
+              colWidths=_spalten(breite))
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, LINIE), ("SPAN", (1, 0), (2, 0)), ("LINEAFTER", (0, 0), (0, 0), 0.6, LINIE),
+                           ("LINEAFTER", (2, 0), (3, 0), 0.6, LINIE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                           ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+    return t
+
+
+class ThemaTabelle(Flowable):
+    """Ein Thema (oder die Aufgaben vor dem ersten Thema) als eine Tabelle: Thema-Zeile, Spaltenkopf, Aufgaben.
+    Umgebrochen wird nur zwischen zwei Aufgaben; passt die naechste Aufgabe nicht mehr ganz auf die Seite, beginnt sie
+    auf der naechsten, dort oben "Thema: … (Fortsetzung)" und der Spaltenkopf. Die Thema-Zeile steht nie allein unten.
+    Nur eine Aufgabe, die hoeher als eine ganze Seite ist, wird geteilt."""
+
+    def __init__(self, kopf, kopf_weiter, spaltenkopf, aufgaben, seite_h, weiter=False):
+        Flowable.__init__(self)
+        self.kopf, self.kopf_weiter, self.spaltenkopf = kopf, kopf_weiter, spaltenkopf
+        self.aufgaben, self.seite_h, self.weiter = aufgaben, seite_h, weiter
+
+    def _oben(self):
+        k = self.kopf_weiter if self.weiter else self.kopf
+        return ([k] if k is not None else []) + [self.spaltenkopf]
+
+    def _neu(self, aufgaben, weiter):
+        return ThemaTabelle(self.kopf, self.kopf_weiter, self.spaltenkopf, aufgaben, self.seite_h, weiter)
+
+    def wrap(self, aW, aH):
+        self._teile = self._oben() + self.aufgaben
+        self._hoehen = [t.wrap(aW, 1e7)[1] for t in self._teile]
+        self.width, self.height = aW, sum(self._hoehen)
+        return self.width, self.height
+
+    def draw(self):
+        y = self.height
+        for t, h in zip(self._teile, self._hoehen):
+            y -= h
+            t.drawOn(self.canv, 0, y)
+
+    def split(self, aW, aH):
+        platz = aH - sum(t.wrap(aW, 1e7)[1] for t in self._oben())
+        n, summe = 0, 0
+        for t in self.aufgaben:
+            h = t.wrap(aW, 1e7)[1]
+            if summe + h > platz + 0.01:
+                break
+            summe += h
+            n += 1
+        if n == len(self.aufgaben):
+            return [self]
+        if n:
+            return [self._neu(self.aufgaben[:n], self.weiter), self._neu(self.aufgaben[n:], True)]
+        if aH < self.seite_h - 1:
+            return []      # nicht am Seitenanfang: das Ganze beginnt auf der naechsten Seite
+        # Am Seitenanfang passt nicht einmal die erste Aufgabe: nur dann wird sie geteilt
+        teile = self.aufgaben[0].split(aW, platz) if platz > 20 else []
+        if len(teile) >= 2:
+            return [self._neu([teile[0]], self.weiter), self._neu(list(teile[1:]) + self.aufgaben[1:], True)]
+        if self.kopf is not None and not self.weiter:
+            return [self._neu([], False), self._neu(self.aufgaben, True)]   # sehr langer Ausgangstext: Thema allein
+        return []
 
 
 def _mc(st, wandler, t, reihe, breite):
@@ -705,12 +789,13 @@ def _teil_inhalt(st, wandler, t, breite, antwort, reihe):
 
 
 def aufgabe_tabelle(st, wandler, a, nr, breite, antworten, druck, reihen):
-    """Tabelle einer Aufgabe wie in der Vorlage (Nr | Aufgabe | Punkte soll | Punkte ist). Jeder Block (Absatz, Bild,
-    Antwortzeile …) ist eine eigene Tabellenzeile ohne Linie dazwischen: so bricht die Tabelle sauber um."""
-    inhalt = breite - NR - BU - SOLL - IST
-    spalten = [NR, BU, inhalt, SOLL, IST]
-    daten = [[_p("Nr", st["kopf"]), _p("Aufgabe", st["kopf"]), "", _p("Punkte soll", st["kopf"]), _p("Punkte ist", st["kopf"])]]
-    befehle = [("SPAN", (1, 0), (2, 0)), ("LINEAFTER", (0, 0), (0, -1), 0.6, LINIE), ("LINEAFTER", (2, 0), (3, -1), 0.6, LINIE)]
+    """Zeilen einer Aufgabe in der Thema-Tabelle (Nr | Aufgabe | Punkte soll | Punkte ist), ohne Spaltenkopf. Jeder Block
+    (Absatz, Bild, Antwortzeile …) ist eine eigene Tabellenzeile ohne Linie dazwischen: so laesst sich eine Aufgabe, die
+    hoeher als eine Seite ist, notfalls doch teilen (siehe ThemaTabelle)."""
+    spalten = _spalten(breite)
+    inhalt = spalten[2]
+    daten = []
+    befehle = [("LINEAFTER", (0, 0), (0, -1), 0.6, LINIE), ("LINEAFTER", (2, 0), (3, -1), 0.6, LINIE)]
     nr_text = _p(str(nr) if nr else "", st["zelle"])
 
     def bloecke(fluss, buchst, punkte, breit):
@@ -737,9 +822,13 @@ def aufgabe_tabelle(st, wandler, a, nr, breite, antworten, druck, reihen):
             bloecke(_teil_inhalt(st, wandler, t, inhalt - 8, antwort, reihen.get(t["id"])), _p(buchstabe(j) + ")", st["zelle"]), punkte, False)
         else:
             bloecke(_teil_inhalt(st, wandler, t, inhalt + BU - 8, antwort, reihen.get(t["id"])), "", punkte, True)
-    tab = Table(daten, colWidths=spalten, repeatRows=1, splitInRow=1)
-    tab.setStyle(_zeilen_stil(befehle))
-    return [tab, Spacer(1, 5 * mm)]
+    tab = Table(daten, colWidths=spalten, splitInRow=1)
+    tab.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, LINIE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                             ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                             ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                             ("LINEBELOW", (0, "splitlast"), (-1, "splitlast"), 0.8, LINIE),
+                             ("LINEABOVE", (0, "splitfirst"), (-1, "splitfirst"), 0.8, LINIE)] + befehle))
+    return tab
 
 
 buchstabe = pruefungstest.buchstabe
@@ -765,13 +854,16 @@ def test_blatt(con, st, bild, blatt, p, druck, aufgaben, eintraege, kd):
     breite = A4[0] - RAND_L - RAND_R
     summe = sum(t["punkte"] for e in eintraege if e["art"] == "aufgabe" for t in aufgaben[e["aufgabe_id"]]["teile"])
     fluss = deckblatt(st, kd, druck, summe) if druck["deckblatt"] else []
+    seite_h = A4[1] - RAND_O - RAND_U
     nr = 0
     for g in (pruefungstest._anordnung(p["id"], eintraege, druck, blatt["v"])):
+        kopf = kopf_weiter = None
         if g["thema"]:
             if druck["thema_seite"] and fluss and not isinstance(fluss[-1], PageBreak):
                 fluss.append(PageBreak())
-            fluss.append(CondPageBreak(60 * mm))
-            fluss += thema_block(st, Wandler(st, bild), g["thema"].get("text", ""), breite)
+            text = g["thema"].get("text", "")
+            kopf, kopf_weiter = thema_kopf(st, Wandler(st, bild), text, breite), thema_weiter(st, text, breite)
+        zeilen = []
         for i in g["eintraege"]:
             e = eintraege[i]
             a = aufgaben[e["aufgabe_id"]]
@@ -780,8 +872,9 @@ def test_blatt(con, st, bild, blatt, p, druck, aufgaben, eintraege, kd):
             if a["teile"]:
                 nr += 1
             reihen = {t["id"]: pruefungstest._antworten(p["id"], t, druck, blatt["v"]) for t in a["teile"] if t["typ"] == "multichoice"}
-            fluss.append(CondPageBreak(45 * mm))
-            fluss += aufgabe_tabelle(st, Wandler(st, bild, texte), a, nr if a["teile"] else None, breite, e.get("antwort") or {}, druck, reihen)
+            zeilen.append(aufgabe_tabelle(st, Wandler(st, bild, texte), a, nr if a["teile"] else None, breite, e.get("antwort") or {},
+                                          druck, reihen))
+        fluss += [ThemaTabelle(kopf, kopf_weiter, spaltenkopf(st, breite), zeilen, seite_h), Spacer(1, 5 * mm)]
     return fluss
 
 
