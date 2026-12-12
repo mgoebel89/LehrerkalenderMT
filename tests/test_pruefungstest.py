@@ -243,6 +243,8 @@ class Ausgaben(Basis):
             if "Frage" in s or "Riesenzeile" in s:
                 self.assertIn("Punkte", s)
         self.assertEqual(sum(1 for s in seiten if "Lesen Sie den Text." in s), 1)   # Ausgangstext nur einmal
+        # Multiple Choice mit genau einer richtigen Antwort: dasselbe Kaestchen wie bei mehreren, kein Kreis
+        self.assertFalse(any("○" in s or "( )" in s for s in seiten))
         self.assertTrue(any("Riesenzeile 0" in s for s in seiten) and any("Riesenzeile 69" in s for s in seiten))
 
 

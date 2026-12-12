@@ -762,10 +762,10 @@ class ThemaTabelle(Flowable):
 
 
 def _mc(st, wandler, t, reihe, breite):
-    """Antworten einer Multiple-Choice-Teilaufgabe: je Antwort eine kleine Tabelle (Kreis/Kaestchen, Zeichen, Text)."""
+    """Antworten einer Multiple-Choice-Teilaufgabe: je Antwort eine kleine Tabelle (Kaestchen, Zeichen, Text)."""
     s = schriften()
     d = t["daten"]
-    zeichen = s["kreis"] if d.get("einzeln", True) else s["kasten"]
+    zeichen = s["kasten"]   # immer dasselbe Kaestchen: das Zeichen darf nicht verraten, ob eine oder mehrere Antworten richtig sind
     aus = [Spacer(1, 1.5 * mm)]
     for pos, i in enumerate(reihe):
         a = d["antworten"][i]
