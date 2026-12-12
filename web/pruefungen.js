@@ -106,21 +106,24 @@ const Pruefungen = (() => {
 
   // --- Pruefung anlegen / bearbeiten ---
 
-  // vorgabe: { klasse_id, gruppe_id, schuljahr_id, datum, beginn } beim Anlegen
+  // vorgabe: { klasse_id, gruppe_id, schuljahr_id, datum, beginn } beim Anlegen; mit vorgabe.kopie (eine Pruefung) wird
+  // eine Kopie fuer die Klasse vorgabe.klasse_id angelegt: alles ausser der Zeit ist aus der alten Pruefung vorbelegt.
   async function pruefungDialog(p, R, vorgabe, danach) {
     await grunddaten();
     R = R || await L.api('GET', '/api/pruefungen');
     const kid = p ? p.klasse_id : vorgabe.klasse_id;
-    const titel = el('input', { maxlength: 120, value: p ? p.titel : '', placeholder: 'z. B. Klassenarbeit LF 7' });
-    const art = el('select', {}, ARTEN.map(([w, t]) => el('option', { value: w, text: t, selected: p && p.art === w ? true : null })));
+    const kopie = !p && vorgabe && vorgabe.kopie ? vorgabe.kopie : null;
+    const q = p || kopie;                    // Vorbelegung (ausser Zeit)
+    const titel = el('input', { maxlength: 120, value: q ? q.titel : '', placeholder: 'z. B. Klassenarbeit LF 7' });
+    const art = el('select', {}, ARTEN.map(([w, t]) => el('option', { value: w, text: t, selected: q && q.art === w ? true : null })));
     const lf = el('select', {}, el('option', { value: '', text: '– ohne –' }), lernfelderDerKlasse(kid).map(l =>
-      el('option', { value: l.id, text: l.nummer + ' ' + l.name, selected: p && p.lernfeld_id === l.id ? true : null })));
+      el('option', { value: l.id, text: l.nummer + ' ' + l.name, selected: q && q.lernfeld_id === l.id ? true : null })));
     // Zeitform
-    let form = p ? p.form : 'termin';
+    let form = q ? q.form : 'termin';
     const datum = el('input', { type: 'date', value: p && p.datum ? p.datum : (vorgabe && vorgabe.datum) || '' });
     const block = el('select', {}, bloeckeDerKlasse(kid).map(b => el('option', { value: b.beginn, text: b.bezeichnung + ' · ' + b.beginn + '–' + b.ende,
       selected: (p ? p.beginn : vorgabe && vorgabe.beginn) === b.beginn ? true : null })));
-    const bloecke = el('input', { type: 'number', min: 1, max: 20, value: p ? p.bloecke : 1, style: 'width:90px' });
+    const bloecke = el('input', { type: 'number', min: 1, max: 20, value: q ? q.bloecke : 1, style: 'width:90px' });
     const von = el('input', { type: 'date', value: p && p.fenster_von ? p.fenster_von : '' });
     const bis = el('input', { type: 'date', value: p && p.fenster_bis ? p.fenster_bis : '' });
     // Gruppen der Klasse: zusammen schreiben (ein Termin) oder getrennt (Termin je Gruppe)
@@ -184,7 +187,7 @@ const Pruefungen = (() => {
     teilTermin.hidden = form !== 'termin';
     teilFenster.hidden = form !== 'fenster';
     // Erfassung
-    let erfassung = p ? p.erfassung : 'aufgaben';
+    let erfassung = q ? q.erfassung : 'aufgaben';
     const aufgabenOrt = el('div', { class: 'stapel', style: 'gap:6px' });
     const aufgaben = [];
     const aufgabeNeu = a => {
@@ -199,24 +202,24 @@ const Pruefungen = (() => {
     };
     const summeText = el('span', { class: 'leise klein' });
     function summe() { summeText.textContent = 'zusammen ' + fmt(aufgaben.reduce((n, a) => n + (parseFloat(a.max.value.replace(',', '.')) || 0), 0)) + ' Punkte'; }
-    const alteAufgaben = p && p.erfassung === 'aufgaben' ? p.struktur.bereiche[0].kriterien : [];
+    const alteAufgaben = q && q.erfassung === 'aufgaben' ? q.struktur.bereiche[0].kriterien : [];
     (alteAufgaben.length ? alteAufgaben : [null, null, null]).forEach(aufgabeNeu);
     summe();
-    const maxPunkte = el('input', { inputmode: 'decimal', value: p && p.max_punkte ? fmt(p.max_punkte) : '', style: 'width:120px' });
+    const maxPunkte = el('input', { inputmode: 'decimal', value: q && q.max_punkte ? fmt(q.max_punkte) : '', style: 'width:120px' });
     const vorlage = el('select', {}, el('option', { value: '', text: R.vorlagen.length ? '– Vorlage wählen –' : 'noch keine Vorlage (Reiter „Vorlagen“)' }),
       R.vorlagen.map(v => el('option', { value: v.id, text: v.name })));
     const teilAufgaben = el('div', { class: 'stapel', style: 'gap:8px' }, aufgabenOrt,
       el('div', { class: 'zeile' }, el('button', { type: 'button', class: 'klein', onclick: () => { aufgabeNeu(null); summe(); } }, L.symbol('plus'), 'Aufgabe'), summeText));
     const teilGesamt = L.feld('Höchstpunkte', maxPunkte);
     const teilBogen = el('div', { class: 'stapel', style: 'gap:6px' },
-      p && p.erfassung === 'bogen' ? el('p', { class: 'leise klein', text: 'Bogen dieser Prüfung: ' + p.struktur.bereiche.map(b => b.name).join(', ') + '. Eine andere Vorlage ersetzt ihn.' }) : null,
-      L.feld(p && p.erfassung === 'bogen' ? 'Andere Vorlage übernehmen' : 'Vorlage', vorlage));
+      q && q.erfassung === 'bogen' ? el('p', { class: 'leise klein', text: 'Bogen dieser Prüfung: ' + q.struktur.bereiche.map(b => b.name).join(', ') + '. Eine andere Vorlage ersetzt ihn.' }) : null,
+      L.feld(q && q.erfassung === 'bogen' ? 'Andere Vorlage übernehmen' : 'Vorlage', vorlage));
     // Bogen: Bereiche, die fuers ganze Team gelten
     const teamOrt = el('div', { class: 'stapel', style: 'gap:4px' });
     let teamHaken = [];
     const teamBereicheZeigen = () => {
       const v = R.vorlagen.find(x => String(x.id) === vorlage.value);
-      const bereiche = v ? v.struktur.bereiche : p && p.erfassung === 'bogen' ? p.struktur.bereiche : [];
+      const bereiche = v ? v.struktur.bereiche : q && q.erfassung === 'bogen' ? q.struktur.bereiche : [];
       teamHaken = bereiche.map(b => el('input', { type: 'checkbox', checked: !v && b.team ? true : null }));
       L.setzen(teamOrt, bereiche.length ? [el('span', { class: 'leise klein', text: 'Gilt fürs ganze Team (Teams legst du in der Prüfung an):' }),
         bereiche.map((b, i) => el('label', { class: 'haken' }, teamHaken[i], b.name))] : []);
@@ -251,41 +254,47 @@ const Pruefungen = (() => {
       versuche.push(eintrag);
       versucheOrt.appendChild(karte);
     };
-    (p && p.erfassung === 'checkliste' ? p.struktur.bereiche : [null]).forEach(versuchNeu);
-    const testat = el('input', { type: 'checkbox', checked: p && p.struktur.testat ? true : null });
+    (q && q.erfassung === 'checkliste' ? q.struktur.bereiche : [null]).forEach(versuchNeu);
+    const testat = el('input', { type: 'checkbox', checked: q && q.struktur.testat ? true : null });
     const teilCheckliste = el('div', { class: 'stapel', style: 'gap:8px' }, versucheOrt,
       el('div', { class: 'zeile' }, el('button', { type: 'button', class: 'klein', onclick: () => versuchNeu(null) }, L.symbol('plus'), 'Versuch'),
         el('label', { class: 'haken' }, testat, 'nur Testat (abhaken ohne Note)')),
       el('p', { class: 'leise klein', text: 'Jeder Haken bringt seine Punkte; Note = abgehakte Punkte / alle Punkte. „Im Team“: ein Haken gilt für alle im Team.' }));
     const zeigeErfassung = w => {
       erfassung = w; teilAufgaben.hidden = w !== 'aufgaben'; teilGesamt.hidden = w !== 'gesamt'; teilBogen.hidden = w !== 'bogen'; teilCheckliste.hidden = w !== 'checkliste';
-      if (w === 'checkliste' && !p && form === 'termin') { const b = segForm.querySelector('[data-w="fenster"]'); if (b) b.click(); }   // Laborreihe: meist Fenster mit Frist
+      if (w === 'checkliste' && !q && form === 'termin') { const b = segForm.querySelector('[data-w="fenster"]'); if (b) b.click(); }   // Laborreihe: meist Fenster mit Frist
     };
     const segErfassung = segment(Object.entries(ERFASSUNG), erfassung, zeigeErfassung);
     zeigeErfassung(erfassung);
     // Notenschluessel und Stand
     const schl = el('select', {}, el('option', { value: '', text: 'automatisch (Klasse → dein Standard → Konferenz)' }),
       R.schluessel.map(s => el('option', { value: s.id, text: s.name + ' · ' + s.systemname + (s.art === 'eigen' ? ' · eigener' : ''),
-        selected: p && p.notenschluessel_id === s.id ? true : null })));
+        selected: q && q.notenschluessel_id === s.id ? true : null })));
     const stand = el('select', {}, ['geplant', 'angekuendigt', 'durchgefuehrt'].map(w => el('option', { value: w, text: STAND[w][0], selected: p && p.stand === w ? true : null })));
     if (teilung === 'getrennt' && !p) gruppenTermine.forEach(t => { if (!t.gesetzt) blockVorschlagen(t); });
     pruefen();
     const r = await L.dialog({
-      titel: p ? 'Prüfung bearbeiten' : 'Neue Prüfung', breit: true,
+      titel: p ? 'Prüfung bearbeiten' : kopie ? 'Kopie für ' + klassenName(kid) : 'Neue Prüfung', breit: true,
+      knopf: kopie ? 'Kopie anlegen' : undefined,
       inhalt: el('div', { class: 'stapel', style: 'gap:12px' },
+        kopie ? el('div', { class: 'banner klein' }, 'Kopie von „' + kopie.titel + '“ (' + klassenName(kopie.klasse_id) + '). Mit kommen ',
+          kopie.test ? 'der Test (' + kopie.test + (kopie.test === 1 ? ' Aufgabe' : ' Aufgaben') + ' mit Themen und Druckeinstellungen), ' : '',
+          'Bewertung, Notenschlüssel', kopie.fragen && kopie.fragen.length ? ', Fragenpool' : '',
+          ' und Einstellungen. Nicht mit kommen Bewertungen, Teams und Anhänge. Danach sind beide Prüfungen unabhängig.') : null,
         el('div', { class: 'felder zwei' }, L.feld('Titel', titel), L.feld('Art', art)),
         el('div', { class: 'felder zwei' }, L.feld('Lernfeld', lf), p && p.stand !== 'ausgewertet' ? L.feld('Stand', stand) : el('span')),
         el('div', { class: 'stapel', style: 'gap:8px' }, el('span', { class: 'etikett', text: 'Zeit' }), segForm, teilTermin, teilFenster),
         el('div', { class: 'stapel', style: 'gap:8px' }, el('span', { class: 'etikett', text: 'Erfassung' }), segErfassung, teilAufgaben, teilGesamt, teilBogen, teilCheckliste),
         L.feld('Notenschlüssel', schl, 'Ein eigener Schlüssel erscheint in der Prüfung als abweichender Schlüssel.'),
         p ? el('div', {}, L.nebenknopf('Prüfung löschen …', () => loeschen(p))) : null),
-      speichern: () => L.api('POST', p ? '/api/pruefung/' + p.id : '/api/pruefung', Object.assign(p ? {} : { klasse_id: vorgabe.klasse_id, gruppe_id: vorgabe.gruppe_id, schuljahr_id: vorgabe.schuljahr_id }, {
+      speichern: () => L.api('POST', p ? '/api/pruefung/' + p.id : kopie ? '/api/pruefung/' + kopie.id + '/kopieren' : '/api/pruefung', Object.assign(p ? {} : { klasse_id: vorgabe.klasse_id, gruppe_id: vorgabe.gruppe_id, schuljahr_id: vorgabe.schuljahr_id }, {
         titel: titel.value, art: art.value, lernfeld_id: lf.value || null, form, datum: datum.value, beginn: block.value, bloecke: Number(bloecke.value),
         teilung, termine: teilung === 'getrennt' ? gruppenTermine.map(t => ({ gruppe_id: t.g.id, datum: t.gDatum.value, beginn: t.gBlock.value })) : undefined,
         fenster_von: von.value, fenster_bis: bis.value, erfassung, notenschluessel_id: schl.value || null, stand: stand.value,
         aufgaben: erfassung === 'aufgaben' ? aufgaben.map(a => ({ key: a.key, name: a.name.value, max: a.max.value })) : undefined,
         max_punkte: erfassung === 'gesamt' ? maxPunkte.value : undefined,
         vorlage_id: erfassung === 'bogen' && vorlage.value ? Number(vorlage.value) : undefined,
+        struktur: erfassung === 'bogen' && !vorlage.value && kopie && kopie.erfassung === 'bogen' ? kopie.struktur : undefined,
         team_bereiche: erfassung === 'bogen' ? teamHaken.map((h, i) => h.checked ? i : null).filter(i => i !== null) : undefined,
         versuche: erfassung === 'checkliste' ? versuche.map(v => ({ name: v.name.value, team: v.team,
           haken: v.haken.map(h => ({ key: h.key, name: h.hn.value, punkte: h.hp.value.replace(',', '.') })) })) : undefined,
@@ -294,6 +303,30 @@ const Pruefungen = (() => {
     if (!r) return;
     if (danach) danach(r.id);
     else location.hash = '#pruefung-' + r.id;
+  }
+
+  function klassenName(kid) {
+    const k = G.klassen.find(x => x.id === kid);
+    return k ? k.name : '';
+  }
+
+  // Pruefung fuer eine Parallelklasse kopieren: erst die Klasse waehlen, dann der vorbelegte Pruefungsdialog
+  async function kopieDialog(p) {
+    await grunddaten();
+    const P = await L.api('GET', '/api/planung?schuljahr=' + p.schuljahr_id);
+    const ids = [...new Set(P.straenge.map(s => s.klasse_id))];
+    const eigenerBg = (G.klassen.find(k => k.id === p.klasse_id) || {}).bildungsgang_id;
+    const klassen = ids.map(id => G.klassen.find(k => k.id === id)).filter(Boolean)
+      .sort((a, b) => (a.id === p.klasse_id) - (b.id === p.klasse_id) || (a.bildungsgang_id !== eigenerBg) - (b.bildungsgang_id !== eigenerBg) || a.name.localeCompare(b.name));
+    if (!klassen.length) return L.meldung('In diesem Schuljahr steht keine Klasse in deinem Stundenplan.', true);
+    const wahlK = el('select', {}, klassen.map(k => el('option', { value: k.id, text: k.name + (k.id === p.klasse_id ? ' (diese Klasse, z. B. Nachschreiben)' : '') })));
+    const ziel = await L.dialog({ titel: 'Für andere Klasse kopieren', knopf: 'Weiter',
+      inhalt: el('div', { class: 'stapel' }, L.feld('Klasse', wahlK, 'aus deinem Stundenplan in diesem Schuljahr'),
+        el('p', { class: 'leise klein', text: 'Im nächsten Schritt trägst du Tag und Block für die Klasse ein; alles andere ist schon ausgefüllt.' })),
+      speichern: () => Number(wahlK.value) });
+    if (!ziel) return;
+    wahl.klasse = ziel; wahl.gruppe = null; wahl.schuljahr = p.schuljahr_id;
+    await pruefungDialog(null, null, { klasse_id: ziel, gruppe_id: null, schuljahr_id: p.schuljahr_id, kopie: p });
   }
 
   function segment(werte, aktiv, aendern) {
@@ -342,6 +375,7 @@ const Pruefungen = (() => {
         el('span', { class: 'rechts' },
           !fertig && E.schueler.length ? el('button', { type: 'button', onclick: pruefungsmodus }, L.symbol('uhr'), 'Prüfungsmodus') : null,
           !fertig ? el('button', { type: 'button', onclick: async () => pruefungDialog(p, null, null, () => detailZeigen(p.id)) }, L.symbol('stift'), 'Bearbeiten') : null,
+          el('button', { type: 'button', title: 'Diese Prüfung mit Test für eine Parallelklasse anlegen', onclick: () => kopieDialog(p) }, L.symbol('kopie'), 'Für andere Klasse'),
           fertig ? el('button', { type: 'button', onclick: oeffnen }, L.symbol('undo'), 'Wieder öffnen')
             : el('button', { type: 'button', class: 'haupt', onclick: abschliessen }, L.symbol('ok'), 'Abschließen'))),
       el('div', { class: 'zeile leise klein' }, el('span', { text: p.artname + ' · ' + ERFASSUNG[p.erfassung] + ' · ' + wannText(p) }), schluesselText(),

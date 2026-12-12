@@ -2030,6 +2030,7 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("GET", r"/api/pruefung/" + ID + r"/test/moodle\.xml", api_test_moodle),
     ("GET", r"/api/pruefung/" + ID + r"/test/papier\.pdf", api_test_pdf),
     ("POST", r"/api/pruefung/" + ID, _pr_schritt(lambda con, k, d, i: pruefungen.pruefung_speichern(con, k["id"], d, i))),
+    ("POST", r"/api/pruefung/" + ID + "/kopieren", _pr_schritt(lambda con, k, d, i: pruefungen.kopieren(con, k, i, d))),
     ("POST", r"/api/pruefung/" + ID + "/loeschen", _pr_schritt(lambda con, k, d, i: pruefungen.pruefung_loeschen(con, k["id"], i))),
     ("POST", r"/api/pruefung/" + ID + "/bewertung/" + ID, api_bewertung),
     ("POST", r"/api/pruefung/" + ID + "/abschliessen", api_abschliessen),

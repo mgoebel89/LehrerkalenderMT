@@ -782,6 +782,34 @@ def _planung_abgleichen(con, lid, pid):
                  p["datum"], p["beginn"], pid, db.jetzt()))
 
 
+def kopieren(con, konto, pid, daten):
+    """Pruefung fuer eine andere (Parallel-)Klasse kopieren (0.39.0). daten wie beim Anlegen (klasse_id, Titel, Zeit,
+    Erfassung …; der Dialog fuellt sie aus der alten Pruefung vor). Mit kommen der Test aus der Fragensammlung (Aufgaben,
+    Themen, Reihenfolge, eigene Werte, Druckeinstellungen), die Einstellungen des Pruefungsmodus und der Fragenpool.
+    Nicht mit: Bewertungen, Teams, Protokolle, Anhaenge. Das Schlagwort fuer Moodle wird fuer die neue Klasse neu gebildet."""
+    alt = _pruefung(con, konto["id"], pid)
+    daten = dict(daten)
+    if not daten.get("schuljahr_id"):
+        daten["schuljahr_id"] = alt["schuljahr_id"]
+    neu = pruefung_speichern(con, konto["id"], daten)
+    try:
+        test = json.loads(alt["test"] or "{}")
+    except ValueError:
+        test = {}
+    test = test if isinstance(test, dict) else {}
+    test.pop("schlagwort", None)
+    con.execute("UPDATE pruefung SET test = ?, einstellungen = ? WHERE id = ?",
+                (json.dumps(test, ensure_ascii=False) if test else "", alt["einstellungen"], neu))
+    for f in con.execute("SELECT text, kategorie, reihenfolge FROM pruefung_frage WHERE pruefung_id = ? ORDER BY reihenfolge, id",
+                         (pid,)).fetchall():
+        con.execute("INSERT INTO pruefung_frage (pruefung_id, text, kategorie, reihenfolge) VALUES (?, ?, ?, ?)",
+                    (neu, f["text"], f["kategorie"], f["reihenfolge"]))
+    if test.get("eintraege") and con.execute("SELECT erfassung FROM pruefung WHERE id = ?", (neu,)).fetchone()[0] == "aufgaben":
+        from . import pruefungstest   # die Bewertungstabelle folgt dem Test wie beim Speichern des Tests
+        pruefungstest.struktur_uebernehmen(con, konto, neu, still=True)
+    return neu
+
+
 def pruefung_loeschen(con, lid, pid):
     _pruefung(con, lid, pid)
     con.execute("DELETE FROM pruefung WHERE id = ?", (pid,))   # Bewertungen und Planungs-Thema gehen mit

@@ -358,6 +358,47 @@ class EigeneWerte(Basis):
             self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": self.mc, "werte": {"a": 1}}])
 
 
+class Kopie(Basis):
+    """Pruefung mit Test fuer eine Parallelklasse kopieren (0.39.0)."""
+
+    def test_fuer_parallelklasse(self):
+        import json
+        with db.transaktion(self.con):
+            k2 = grunddaten.klasse_speichern(self.con, {"name": "MT 98", "bildungsgang_id": self.bs})
+        self.zusammenstellen(zeit="90 Minuten", thema_seite=True)
+        self.speichern(schlagwort="MT-99-eigenes")
+        with db.transaktion(self.con):
+            pruefungen.frage_speichern(self.con, self.k["id"], self.pid, {"text": "Was ist ein Transistor?", "kategorie": "Grundlagen"})
+        alt = dict(self.con.execute("SELECT * FROM pruefung WHERE id = ?", (self.pid,)).fetchone())
+        struktur = json.loads(alt["struktur"])
+        daten = {"klasse_id": k2, "titel": alt["titel"], "art": alt["art"], "form": "termin", "datum": "2026-11-30", "beginn": "07:45",
+                 "erfassung": "aufgaben", "lernfeld_id": self.lf,
+                 "aufgaben": [{"key": k["key"], "name": k["name"], "max": k["max"]} for k in struktur["bereiche"][0]["kriterien"]]}
+        with db.transaktion(self.con):
+            neu = pruefungen.kopieren(self.con, self.k, self.pid, daten)
+        n = dict(self.con.execute("SELECT * FROM pruefung WHERE id = ?", (neu,)).fetchone())
+        self.assertEqual((n["klasse_id"], n["schuljahr_id"], n["datum"], n["titel"]), (k2, self.sj, "2026-11-30", "Klassenarbeit Nr. 1"))
+        self.assertEqual(json.loads(n["struktur"]), struktur)                 # gleiche Schluessel: die Bewertung passt zum Test
+        t_alt, t_neu = json.loads(alt["test"]), json.loads(n["test"])
+        self.assertEqual(t_neu["eintraege"], t_alt["eintraege"])
+        self.assertEqual(t_neu["druck"], t_alt["druck"])
+        self.assertNotIn("schlagwort", t_neu)
+        t = pruefungstest.holen(self.con, self.k, neu)
+        self.assertTrue(t["struktur_passt"])
+        self.assertTrue(t["schlagwort"].startswith("MT-98-Klassenarbeit"))   # neu fuer die Klasse gebildet
+        self.assertEqual([f["text"] for f in pruefungen.fragen(self.con, neu)], ["Was ist ein Transistor?"])
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM bewertung WHERE pruefung_id = ?", (neu,)).fetchone()[0], 0)
+        # beide sind danach unabhaengig
+        self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": self.mc}])
+        self.assertEqual(len(json.loads(self.con.execute("SELECT test FROM pruefung WHERE id = ?", (neu,)).fetchone()[0])["eintraege"]), 5)
+        self.assertEqual(pruefungstest.holen(self.con, self.k, self.pid)["schlagwort"], "MT-99-eigenes")
+        # die neue Pruefung erscheint in der Liste der Klasse MT 98, der Papiertest laesst sich erzeugen
+        self.assertEqual([p["id"] for p in pruefungen.pruefungen(self.con, self.k["id"], k2, None, self.sj)], [neu])
+        with self.assertRaises(pruefungen.PruefungFehler):
+            with db.transaktion(self.con):
+                pruefungen.kopieren(self.con, self.k, 9999, daten)
+
+
 class Latex(unittest.TestCase):
     def test_latex(self):
         self.assertEqual(pruefungstest_pdf.latex(r"R_1 = \frac{U}{I}"), "R<sub>1</sub> = U/I")
