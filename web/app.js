@@ -32,6 +32,7 @@ async function zeigen() {
     else if (bereich.a === 'planung') await planungZeigen(ziel === 'planung-bibliothek' ? 'bibliothek' : 'planung');
     else if (bereich.a === 'klassen') await klassenZeigen(ziel);
     else if (bereich.a === 'pruefungen') await pruefungenZeigen(ziel);
+    else if (bereich.a === 'woche') { titelSetzen('Woche'); await Wochenblatt.zeigen(inhalt); }
     else if (bereich.a === 'formulare') { titelSetzen('Formulare'); await Formulare.zeigen(inhalt); }
     else if (bereich.a === 'dokumente') { titelSetzen('Dokumente'); await Dokumente.zeigen(inhalt); }
     else await Admin.zeigen(bereich.a, inhalt, titelSetzen);

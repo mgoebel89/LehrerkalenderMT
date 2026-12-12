@@ -791,6 +791,11 @@ MIGRATIONEN = [
     """
     ALTER TABLE pruefung ADD COLUMN test TEXT NOT NULL DEFAULT ''
     """,
+    # 34: Unterrichtsinhalt einer Vertretungsstunde fuer andere (0.40.0, Menuepunkt "Woche"): Vertretungen sind Aenderungen
+    #     ohne eigene gehaltene Stunde, der Text haengt deshalb an der Aenderung (rein ergaenzend).
+    """
+    ALTER TABLE aenderung ADD COLUMN inhalt TEXT NOT NULL DEFAULT ''
+    """,
 ]
 
 

@@ -6,6 +6,7 @@ const Rahmen = (() => {
   const BEREICHE = [
     { a: 'start', text: 'Start', sym: 'start' },
     { a: 'planung', text: 'Planung', sym: 'plan' },
+    { a: 'woche', text: 'Woche', sym: 'buch', breit: true },   // Doppelseite wie im Schulplaner, am Handy ausgeblendet
     { a: 'klassen', text: 'Klassen', sym: 'klassen' },
     { a: 'pruefungen', text: 'Prüfungen', sym: 'pruefung' },
     { a: 'formulare', text: 'Formulare', sym: 'formular' },
@@ -33,7 +34,8 @@ const Rahmen = (() => {
           el('span', { class: 'chip klein', text: b.spaeter })));
         continue;
       }
-      teile.push(el('a', { href: b.adresse || basis + '#' + b.a, class: b.a === aktiv ? 'an' : null }, L.symbol(b.sym), b.text,
+      teile.push(el('a', { href: b.adresse || basis + '#' + b.a, class: [b.a === aktiv ? 'an' : '', b.breit ? 'nav-breit' : ''].join(' ').trim() || null },
+        L.symbol(b.sym), b.text,
         b.a === 'admin-system' && update ? el('span', { class: 'chip gelb klein', text: 'Update' }) : null));
     }
     L.setzen(nav, teile);

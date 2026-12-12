@@ -11,6 +11,8 @@ const Woche = (() => {
   let mitLeiste = true;
   let offen = [];          // Stunden ohne Ist-Bestaetigung (neueste zuerst)
   let pruefHinweise = [];  // anstehende Pruefungen, laufende Fenster, nicht abgeschlossene
+  let nachher = null;      // nach einer Aktion neu laden: im Menuepunkt "Woche" dessen Laden (siehe aktionen)
+  const neu = () => (nachher ? nachher() : laden());
 
   const tagKurz = iso => L.tag(iso).trim();
   const plusTage = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
@@ -20,6 +22,7 @@ const Woche = (() => {
 
   async function zeigen(ortEl, optionen = {}) {
     ort = ortEl;
+    nachher = null;
     mitLeiste = optionen.leiste !== false;
     await laden();
   }
@@ -103,6 +106,9 @@ const Woche = (() => {
       W.bloecke.filter(b => b.datum === heute.datum).forEach(b => b.merker.forEach(m =>
         z.push(el('div', { class: 'z' }, el('span', { class: 'mono', text: b.beginn }),
           el('span', {}, L.symbol('merker'), ' ', (b.klasse ? b.klasse.name + ': ' : ''), m.text)))));
+      // Merker in freien Bloecken (aus dem Menuepunkt "Woche") bzw. ohne passende Stunde
+      W.merker.filter(m => m.datum === heute.datum && !W.bloecke.some(b => b.merker.some(x => x.id === m.id))).forEach(m =>
+        z.push(el('div', { class: 'z' }, el('span', { class: 'mono', text: m.beginn }), el('span', {}, L.symbol('merker'), ' ', m.titel))));
       const anders = W.bloecke.filter(b => b.datum === heute.datum && (b.zustand || b.art !== 'regulaer'));
       anders.forEach(b => z.push(el('div', { class: 'z' }, el('span', { class: 'mono', text: b.beginn }),
         el('span', { text: blockName(b) + ': ' + zustandText(b) }))));
@@ -332,7 +338,7 @@ const Woche = (() => {
   function menue(x, y, b) {
     const name = blockName(b);
     const punkte = [];
-    if (gehalten(b)) punkte.push(['auge', 'Stunde öffnen', () => Stunde.oeffnen(b.datum, b.beginn, laden)]);
+    if (gehalten(b)) punkte.push(['auge', 'Stunde öffnen', () => Stunde.oeffnen(b.datum, b.beginn, neu)]);
     if (b.art === 'regulaer' && !b.zustand) {
       punkte.push(['ausfall', 'Ausfall eintragen …', () => ausfall(b)]);
       punkte.push(['vertretung', 'Ich werde vertreten …', () => vertreten(b)]);
@@ -344,7 +350,7 @@ const Woche = (() => {
         () => zuruecknehmen(b), 'warnen']);
     }
     if (b.thema && b.thema.pruefung_id) punkte.push(['pruefung', 'Prüfung öffnen', () => { location.hash = '#pruefung-' + b.thema.pruefung_id; }]);
-    else if (gehalten(b)) punkte.push(['pruefung', 'Prüfung hier anlegen …', () => Pruefungen.ausWochenplan(b, laden)]);
+    else if (gehalten(b)) punkte.push(['pruefung', 'Prüfung hier anlegen …', () => Pruefungen.ausWochenplan(b, neu)]);
     if (b.klasse) {
       b.merker.forEach(m => punkte.push(['merker', 'Merker: ' + (m.text.length > 28 ? m.text.slice(0, 27) + '…' : m.text), () => merker(b, m)]));
       if (!b.merker.length) punkte.push(['merker', 'Merker für diese Stunde …', () => merker(b, null)]);
@@ -377,11 +383,11 @@ const Woche = (() => {
   const info = b => ({ datum: b.datum, beginn: b.beginn, ende: b.ende, name: blockName(b) });
 
   async function ausfall(b) {
-    if (await Aenderung.ausfall(info(b))) await laden();
+    if (await Aenderung.ausfall(info(b))) await neu();
   }
 
   async function vertreten(b) {
-    if (await Aenderung.vertreten(info(b))) await laden();
+    if (await Aenderung.vertreten(info(b))) await neu();
   }
 
   async function verschieben(b) {
@@ -391,7 +397,7 @@ const Woche = (() => {
       const z = W.zeilen.find(y => y.beginn === beginn);
       return { beginn, ende, bezeichnung: z ? z.bezeichnung : '' };
     });
-    if (await Aenderung.verschieben(info(b), bloecke)) await laden();
+    if (await Aenderung.verschieben(info(b), bloecke)) await neu();
   }
 
   async function zuruecknehmen(b) {
@@ -401,7 +407,7 @@ const Woche = (() => {
         el('p', { class: 'leise klein', text: b.art === 'regulaer' || b.art === 'verschoben' ? 'Danach gilt wieder der Stundenplan.' : 'Der Block verschwindet aus dem Wochenplan.' })),
       speichern: () => L.api('POST', '/api/aenderung/' + b.aenderung_id + '/loeschen', {}),
     });
-    if (ok) await laden();
+    if (ok) await neu();
   }
 
   async function zusatzOderVertretung(art, datum, z) {
@@ -434,7 +440,7 @@ const Woche = (() => {
         klasse_text: andere.value,
         wer: wer.value, grund: grund.value }),
     });
-    if (ok) await laden();
+    if (ok) await neu();
   }
 
   async function merker(b, m) {
@@ -447,7 +453,7 @@ const Woche = (() => {
       speichern: () => L.api('POST', m ? '/api/termin/' + m.id : '/api/termin',
         { art: 'merker', titel: text.value, datum: b.datum, beginn: b.beginn, klasse_id: b.klasse.id }),
     });
-    if (ok) await laden();
+    if (ok) await neu();
   }
 
   async function terminBearbeiten(t, datum, beginnVorgabe) {
@@ -491,8 +497,15 @@ const Woche = (() => {
         geteilt: teilenTeil ? teilen.checked : !!(t && t.geteilt) }),
     });
     if (ok === 'formular') { await Formulare.ausTermin(t); return; }
-    if (ok) await laden();
+    if (ok) await neu();
   }
 
-  return { zeigen };
+  // Fuer den Menuepunkt "Woche" (wochenblatt.js): dieselben Aktionen und Dialoge auf dessen geladener Woche
+  function aktionen(woche, nachLaden) {
+    W = woche;
+    nachher = nachLaden;
+    return { menue, menueFrei, merker, terminBearbeiten, aboTermin, zustandText, gehalten, blockName };
+  }
+
+  return { zeigen, aktionen };
 })();

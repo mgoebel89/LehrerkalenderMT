@@ -113,6 +113,19 @@ def feiertage_rlp(jahr):
 
 def freie_tage(con, von, bis):
     """Unterrichtsfreie Tage zwischen von und bis (je einschliesslich): {iso-datum: name}. Feiertage gehen vor Ferien."""
+    frei = ferien_tage(con, von, bis)
+    frei.update(feiertage(von, bis))
+    return frei
+
+
+def feiertage(von, bis):
+    """Gesetzliche Feiertage (RLP) zwischen von und bis: {iso-datum: name}."""
+    return {iso: name for jahr in range(von.year, bis.year + 1) for iso, name in feiertage_rlp(jahr).items()
+            if von.isoformat() <= iso <= bis.isoformat()}
+
+
+def ferien_tage(con, von, bis):
+    """Ferientage (Grunddaten) zwischen von und bis: {iso-datum: Name der Ferien}."""
     frei = {}
     for f in con.execute("SELECT name, von, bis FROM ferien WHERE von <= ? AND bis >= ? ORDER BY von",
                          (bis.isoformat(), von.isoformat())):
@@ -121,10 +134,6 @@ def freie_tage(con, von, bis):
         while tag <= ende:
             frei.setdefault(tag.isoformat(), f["name"])
             tag += datetime.timedelta(days=1)
-    for jahr in range(von.year, bis.year + 1):
-        for iso, name in feiertage_rlp(jahr).items():
-            if von.isoformat() <= iso <= bis.isoformat():
-                frei[iso] = name
     return frei
 
 
@@ -553,9 +562,9 @@ def termin_speichern(con, lid, daten, tid=None):
     bis, beginn, ende, kid, geteilt = None, None, None, None, 0
     if art == "merker":
         beginn = _uhrzeit(daten.get("beginn"), "den Block")
-        kid = _id(daten.get("klasse_id"))
-        if kid is None:
-            raise StundenplanFehler("Ein Merker gehört zu einer Stunde einer Klasse.")
+        kid = _id(daten.get("klasse_id"))   # ohne Klasse: Merker in einem freien Block (0.40.0, Menuepunkt "Woche")
+        if kid is not None and con.execute("SELECT 1 FROM klasse WHERE id = ?", (kid,)).fetchone() is None:
+            raise StundenplanFehler("Diese Klasse gibt es nicht.")
     else:
         if daten.get("bis"):
             bis = _datum(daten.get("bis"), "„bis“").isoformat()
@@ -613,6 +622,7 @@ def woche(con, lid, montag, jetzt=None):
     liste = versionen(con, lid)
     regel = a_woche_regel(con)
     frei = freie_tage(con, montag, freitag)
+    fei, ferien = feiertage(montag, freitag), ferien_tage(con, montag, freitag)
     klassen = _klassen(con)
     aend = _aenderungen(con, lid, montag, freitag)
     termine = _termine(con, lid, montag, freitag)
@@ -634,7 +644,7 @@ def woche(con, lid, montag, jetzt=None):
         b = {"datum": datum, "beginn": beginn, "ende": ende, "klasse": klasse(kid), "art": art, "zustand": None,
              "gruppe": {"id": gid, "name": gruppennamen.get(gid, "?")} if gid else None,
              "merker": [{"id": m["id"], "text": m["titel"]} for m in merker
-                        if m["datum"] == datum and m["beginn"] == beginn and (kid is None or m["klasse_id"] == kid)]}
+                        if m["datum"] == datum and m["beginn"] == beginn and (kid is None or m["klasse_id"] in (kid, None))]}
         b.update(mehr)
         return b
 
@@ -642,7 +652,8 @@ def woche(con, lid, montag, jetzt=None):
     for i in range(SCHULTAGE):
         d = montag + datetime.timedelta(days=i)
         iso = d.isoformat()
-        tage.append({"datum": iso, "tag": WOCHENTAGE[i], "frei": frei.get(iso), "heute": iso == heute})
+        tage.append({"datum": iso, "tag": WOCHENTAGE[i], "frei": frei.get(iso), "heute": iso == heute,
+                     "feiertag": fei.get(iso), "ferien": ferien.get(iso)})
         for e in _regulaere_stunden(con, lid, d, liste, regel, frei, zeitraum):
             b = block(iso, e["beginn"], e["ende"], e["klasse_id"], "regulaer", e["gruppe_id"], woche=e["woche"])
             a = weg.get((iso, e["beginn"]))
@@ -653,7 +664,8 @@ def woche(con, lid, montag, jetzt=None):
     for a in aend:
         if a["art"] in ("vertretung", "zusatz") and montag.isoformat() <= a["datum"] <= freitag.isoformat():
             bloecke.append(block(a["datum"], a["beginn"], a["ende"], a["klasse_id"], a["art"], a["gruppe_id"], aenderung_id=a["id"],
-                                 grund=a["grund"], wer=a["wer"], klasse_text=a["klasse_text"]))
+                                 grund=a["grund"], wer=a["wer"], klasse_text=a["klasse_text"],
+                                 inhalt=a["inhalt"] if a["art"] == "vertretung" else ""))
         elif a["art"] == "verschoben" and a["ziel_datum"] and montag.isoformat() <= a["ziel_datum"] <= freitag.isoformat():
             bloecke.append(block(a["ziel_datum"], a["ziel_beginn"], a["ziel_ende"], a["klasse_id"], "verschoben", a["gruppe_id"],
                                  aenderung_id=a["id"],

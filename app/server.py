@@ -29,7 +29,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, abos, abwesenheiten, beobachtungen, db, exporte, formulare, fotoimport, fotos, formel, fragen, fragen_moodle, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, pruefungstest, qr, schuelerliste, schule, stundenplan, totp, tunnel, updates, vpn, wiederherstellung
+from . import VERSION, abos, abwesenheiten, beobachtungen, db, exporte, formulare, fotoimport, fotos, formel, fragen, fragen_moodle, grunddaten, kollegium, konten, moodle, ub, notenschluessel, paperless, planung, pruefungen, pruefungstest, qr, schuelerliste, schule, stundenplan, totp, tunnel, updates, vpn, wiederherstellung, wochenblatt
 
 BASIS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(BASIS, "web")
@@ -311,7 +311,7 @@ class Handler(BaseHTTPRequestHandler):
         except paperless.PaperlessFehler as f:
             self.fehler(f.status, str(f))
         except (konten.KontoFehler, grunddaten.GrunddatenFehler, notenschluessel.SchluesselFehler, qr.QrFehler,
-                stundenplan.StundenplanFehler, planung.PlanungFehler, abos.AboFehler, pruefungen.PruefungFehler,
+                stundenplan.StundenplanFehler, planung.PlanungFehler, wochenblatt.WochenblattFehler, abos.AboFehler, pruefungen.PruefungFehler,
                 updates.UpdateFehler, schule.SchuleFehler, formulare.FormularFehler, vpn.VpnFehler, kollegium.KollegiumFehler,
                 wiederherstellung.WiederherstellungFehler, schuelerliste.SchuelerFehler, beobachtungen.BeobachtungFehler, fotoimport.ImportFehler, abwesenheiten.AbwesenheitFehler,
                 fragen.FragenFehler, pruefungstest.TestFehler) as f:
@@ -978,6 +978,24 @@ def api_ist(h, con, daten):
     with db.transaktion(con):
         planung.ist_setzen(con, k["id"], daten.get("datum"), daten.get("beginn"), daten.get("stand"))
     h.antwort(200, planung.stunde(con, k["id"], daten.get("datum"), daten.get("beginn")))
+
+
+def api_wochenblatt(h, con, daten):
+    k = h.konto(con)
+    h.antwort(200, wochenblatt.woche(con, k["id"], wochenblatt.montag_aus(h.abfrage("montag"))))
+
+
+def api_wochenblatt_inhalt(h, con, daten):
+    k = h.konto(con)
+    with db.transaktion(con):
+        text = wochenblatt.inhalt_setzen(con, k["id"], daten)
+    h.antwort(200, {"inhalt": text})
+
+
+def api_wochenblatt_pdf(h, con, daten):
+    k = h.konto(con)
+    inhalt, name = wochenblatt.pdf(con, k["id"], wochenblatt.montag_aus(h.abfrage("montag")), k["name"])
+    h.herunterladen(inhalt, "application/pdf", name)
 
 
 def api_stunde_eintrag(h, con, daten):
@@ -2084,6 +2102,9 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("GET", r"/api/stunde", api_stunde),
     ("POST", r"/api/ist", api_ist),
     ("POST", r"/api/stunde/eintrag", api_stunde_eintrag),
+    ("GET", r"/api/wochenblatt", api_wochenblatt),
+    ("POST", r"/api/wochenblatt/inhalt", api_wochenblatt_inhalt),
+    ("GET", r"/api/wochenblatt/pdf", api_wochenblatt_pdf),
     ("GET", r"/api/dokumente/konfig", api_dokumente_konfig),
     ("POST", r"/api/dokumente/konfig", api_dokumente_konfig_speichern),
     ("POST", r"/api/dokumente/konfig/loeschen", api_dokumente_konfig_loeschen),
