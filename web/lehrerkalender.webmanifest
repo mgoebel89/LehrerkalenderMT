@@ -1,0 +1,24 @@
+{
+  "id": "/",
+  "name": "Lehrerkalender MT",
+  "short_name": "Lehrerkalender",
+  "description": "Stundenplan, Unterrichtsplanung, Woche und Prüfungen",
+  "lang": "de",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#00639C",
+  "icons": [
+    { "src": "/static/symbol-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/symbol-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/symbol-maskierbar-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/static/symbol.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Woche", "url": "/app#woche", "icons": [{ "src": "/static/symbol-192.png", "sizes": "192x192" }] },
+    { "name": "Planung", "url": "/app#planung", "icons": [{ "src": "/static/symbol-192.png", "sizes": "192x192" }] },
+    { "name": "Prüfungen", "url": "/app#pruefungen", "icons": [{ "src": "/static/symbol-192.png", "sizes": "192x192" }] }
+  ]
+}

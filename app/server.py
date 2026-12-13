@@ -51,7 +51,7 @@ GROSSE_ANFRAGEN = re.compile(r"/api/ub/eintraege/\d+/(foto|skizze)|/api/schueler
                              r"|/api/fragen/import/(pruefen|einlesen)|/api/aufgabenbild(/\d+/ersetzen)?")
 UB_SEITEN = {"": "ub-uebersicht.html", "/einstellungen": "ub-einstellungen.html", "/besuch": "ub-besuch.html", "/erfassen": "ub-erfassen.html"}
 SEITEN = {"/anmelden": "anmelden.html", "/app": "app.html", "/einrichtung": "einrichtung.html", "/einladung": "einladung.html"}
-STATISCH = re.compile(r"/static/([a-z0-9_-]+\.(css|js|svg|png|ico))")
+STATISCH = re.compile(r"/static/([a-z0-9_-]+\.(css|js|svg|png|ico|webmanifest))")
 CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 
@@ -342,7 +342,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.datei(os.path.join(WEB_DIR, name), "text/html")
         treffer = STATISCH.fullmatch(pfad)
         if treffer:
-            return self.datei(os.path.join(WEB_DIR, treffer.group(1)))
+            typ = "application/manifest+json; charset=utf-8" if treffer.group(2) == "webmanifest" else None   # Web-App (0.41.0)
+            return self.datei(os.path.join(WEB_DIR, treffer.group(1)), typ)
         if pfad == "/ca.crt" and not im_internet():   # im Internet gilt das Zertifikat des Proxys
             return self.datei(os.path.join(TLS_DIR, "ca.crt"), "application/x-x509-ca-cert")
         raise Fehler(404, "Nicht gefunden.")
