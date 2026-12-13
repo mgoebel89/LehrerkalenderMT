@@ -113,7 +113,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", CSP)
         if im_internet():
-            self.send_header("Strict-Transport-Security", "max-age=31536000")
+            # Einziger HSTS-Absender: 2 Jahre. Der Reverse-Proxy (NPM) darf keinen
+            # zweiten Strict-Transport-Security-Header setzen (sonst Duplikat).
+            self.send_header("Strict-Transport-Security", "max-age=63072000")
         for name, wert in extra:
             self.send_header(name, wert)
         self.end_headers()

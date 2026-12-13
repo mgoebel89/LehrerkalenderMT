@@ -81,7 +81,7 @@ class Internet(unittest.TestCase):
 
     def test_https_kopfzeilen(self):
         r = self.anfrage("GET", "/api/status", roh=True)
-        self.assertEqual(r.getheader("Strict-Transport-Security"), "max-age=31536000")
+        self.assertEqual(r.getheader("Strict-Transport-Security"), "max-age=63072000")
         self.einrichten()
         self.assertIn("Secure", self.letztes_cookie)
 
