@@ -45,7 +45,9 @@ document.getElementById('anmelden').addEventListener('submit', ev => {
 document.getElementById('code-form').addEventListener('submit', ev => {
   ev.preventDefault();
   senden(ev.target, 'code-fehler', async () => {
-    await L.api('POST', '/api/anmelden/code', { zwischen, code: document.getElementById('code').value });
+    await L.api('POST', '/api/anmelden/code', {
+      zwischen, code: document.getElementById('code').value, merken: document.getElementById('merken').checked,
+    });
     location.href = '/app';
   });
 });

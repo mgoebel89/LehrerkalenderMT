@@ -196,11 +196,38 @@ function kontoZeigen(ort) {
               el('p', { class: 'klein', text: 'Noch ' + k.ersatzcodes_uebrig + ' Ersatzcodes übrig.' }),
               el('div', { class: 'zeile' },
                 el('button', { type: 'button', onclick: ersatzcodesErneuern }, L.symbol('refresh'), 'Neue Ersatzcodes'),
-                S.pflicht2f ? null : el('button', { type: 'button', class: 'warnen', onclick: faktorAus }, 'Ausschalten')))
+                S.pflicht2f ? null : el('button', { type: 'button', class: 'warnen', onclick: faktorAus }, 'Ausschalten')),
+              geraeteKarte())
           : el('div', {}, el('button', { type: 'button', class: 'haupt', onclick: () => faktorEin() }, L.symbol('schloss'), 'Einschalten'))),
       Formulare.unterschriftKarte(),
       ubKarte(),
       Dokumente.kontoKarte()));
+}
+
+// Vertraute Geraete (0.42.0): dort fragt die Anmeldung 30 Tage lang nur nach dem Passwort
+function geraeteKarte() {
+  const ort = el('div', { class: 'stapel geraete', style: 'gap:6px' }, el('p', { class: 'leise klein', text: 'Vertraute Geräte werden geladen …' }));
+  const fuellen = r => {
+    const liste = r.geraete;
+    L.setzen(ort,
+      el('h3', { class: 'klein-titel', text: 'Vertraute Geräte' }),
+      liste.length
+        ? el('ul', { class: 'geraete-liste' }, liste.map(g => el('li', { class: 'zeile' },
+            el('div', { class: 'wachsen' },
+              el('div', {}, el('b', { text: g.name }), g.dieses ? el('span', { class: 'chip gruen', style: 'margin-left:6px', text: 'dieses Gerät' }) : null),
+              el('div', { class: 'leise klein', text: 'gemerkt ' + L.tag(g.angelegt, true) + ' · zuletzt ' + L.wann(g.zuletzt) + ' · bis ' + L.tag(g.bis, true) })),
+            el('button', { type: 'button', onclick: () => vergessen('/api/konto/geraete/' + g.id + '/vergessen', g.dieses) }, 'Vergessen'))))
+        : el('p', { class: 'leise klein', text: 'Keine. Beim Code „Diesem Gerät ' + r.tage + ' Tage vertrauen“ anhaken, dann reicht dort das Passwort.' }),
+      liste.length > 1 ? el('div', {}, el('button', { type: 'button', class: 'warnen', onclick: () => vergessen('/api/konto/geraete/vergessen', true) }, 'Alle vergessen')) : null);
+  };
+  const vergessen = async (url, dieses) => {
+    try {
+      fuellen(await L.api('POST', url, {}));
+      L.meldung(dieses ? 'Vergessen. Bei der nächsten Anmeldung fragt dieses Gerät wieder nach dem Code.' : 'Gerät vergessen.');
+    } catch (e) { L.meldung(e.message, true); }
+  };
+  L.api('GET', '/api/konto/geraete').then(fuellen, e => L.setzen(ort, el('p', { class: 'fehlertext', text: e.message })));
+  return ort;
 }
 
 // Unterrichtsbesuche (Stufe F2): je Konto einschaltbar, die Besuche sieht nur, wer sie angelegt hat

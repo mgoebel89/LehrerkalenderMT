@@ -44,6 +44,7 @@ DOMAIN = os.environ.get("LEHRERKALENDER_DOMAIN", "").strip().lower()
 ZWEI_FAKTOR_PFLICHT = os.environ.get("LEHRERKALENDER_2FA") == "pflicht"
 
 COOKIE = "lkmt"
+GERAET_COOKIE = "lkmt_geraet_"   # + Konto-Nr.: vertrautes Geraet (0.42.0)
 KOPF = "X-Lehrerkalender"
 MAX_BODY = 1024 * 1024
 MAX_BODY_GROSS = 16 * 1024 * 1024        # Fotos und Skizzen der Unterrichtsbesuche (Base64)
@@ -211,9 +212,19 @@ class Handler(BaseHTTPRequestHandler):
                 return wert
         return None
 
-    def cookie_setzen(self, wert, max_age):
+    def cookie_setzen(self, wert, max_age, name=COOKIE):
         sicher = "; Secure" if self.ueber_https() else ""
-        return ("Set-Cookie", "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d%s" % (COOKIE, wert, max_age, sicher))
+        return ("Set-Cookie", "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d%s" % (name, wert, max_age, sicher))
+
+    def geraete_cookies(self):
+        """{Konto-Nr.: Wert} aller Geraete-Cookies (vertraute Geraete, 0.42.0)."""
+        werte = {}
+        for teil in (self.headers.get("Cookie") or "").split(";"):
+            name, _, wert = teil.strip().partition("=")
+            nummer = name[len(GERAET_COOKIE):]
+            if name.startswith(GERAET_COOKIE) and nummer.isdigit() and len(nummer) < 10:
+                werte[int(nummer)] = wert
+        return werte
 
     def ueber_https(self):
         return getattr(self.server, "ist_tls", False) or im_internet()
@@ -381,8 +392,9 @@ def api_anmelden(h, con, daten):
     adresse = h.adresse()
     paare = ((ADRESS_SPERRE, adresse), (KONTO_SPERRE, (adresse, (daten.get("kuerzel") or "").strip().lower()[:32])))
     h.gebremst(*paare)
+    geraete = h.geraete_cookies()
     try:
-        wert, konto, zwischen = konten.anmelden(con, daten.get("kuerzel"), daten.get("passwort"))
+        wert, konto, zwischen = konten.anmelden(con, daten.get("kuerzel"), daten.get("passwort"), geraete=geraete)
     except konten.KontoFehler:
         dauer = _fehlversuch(*paare)
         print("Anmeldung fehlgeschlagen: %s von %s%s" % ((daten.get("kuerzel") or "")[:12], adresse,
@@ -391,7 +403,11 @@ def api_anmelden(h, con, daten):
     for sperre, schluessel in paare:
         sperre.erfolg(schluessel)
     if zwischen:
-        return h.antwort(200, {"zweiter_faktor": True, "zwischen": zwischen})
+        # ein abgelaufenes oder vergessenes Geraete-Cookie dieses Kontos gleich wegraeumen
+        weg = [h.cookie_setzen("", 0, GERAET_COOKIE + str(konto["id"]))] if konto["id"] in geraete else []
+        return h.antwort(200, {"zweiter_faktor": True, "zwischen": zwischen}, extra=weg)
+    if konto["zweiter_faktor"]:
+        print("Anmeldung ohne Code (vertrautes Geraet): %s von %s" % (konto["kuerzel"], adresse), flush=True)
     h.antwort(200, {"konto": konto}, extra=[h.cookie_setzen(wert, konten.SITZUNG_S)])
 
 
@@ -409,7 +425,13 @@ def api_anmelden_code(h, con, daten):
         raise
     for sperre, schluessel in paare:
         sperre.erfolg(schluessel)
-    h.antwort(200, {"konto": konto}, extra=[h.cookie_setzen(wert, konten.SITZUNG_S)])
+    extra = [h.cookie_setzen(wert, konten.SITZUNG_S)]
+    if daten.get("merken") is True:   # "Diesem Geraet 30 Tage vertrauen"
+        with db.transaktion(con):
+            geraet = konten.geraet_merken(con, konto["id"], konten.geraet_name(h.headers.get("User-Agent")))
+        extra.append(h.cookie_setzen(geraet, konten.GERAET_S, GERAET_COOKIE + str(konto["id"])))
+        print("Geraet gemerkt: %s von %s" % (konto["kuerzel"], adresse), flush=True)
+    h.antwort(200, {"konto": konto}, extra=extra)
 
 
 def api_abmelden(h, con, daten):
@@ -431,6 +453,26 @@ def api_passwort(h, con, daten):
         konten.passwort_aendern(con, k["id"], daten.get("alt"), daten.get("neu"))
     wert = konten.sitzung_erzeugen(con, k["id"])   # alte Anmeldungen sind jetzt ungueltig, diese bleibt
     h.antwort(200, {"konto": konten.holen(con, k["id"])}, extra=[h.cookie_setzen(wert, konten.SITZUNG_S)])
+
+
+def api_geraete(h, con, daten):
+    k = h.konto(con)
+    h.antwort(200, {"geraete": konten.geraete(con, k["id"], h.geraete_cookies().get(k["id"])), "tage": konten.GERAET_TAGE})
+
+
+def api_geraet_vergessen(h, con, daten, gid):
+    k = h.konto(con)
+    with db.transaktion(con):
+        konten.geraet_vergessen(con, k["id"], _ganzzahl(gid))
+    h.antwort(200, {"geraete": konten.geraete(con, k["id"], h.geraete_cookies().get(k["id"])), "tage": konten.GERAET_TAGE})
+
+
+def api_geraete_vergessen(h, con, daten):
+    k = h.konto(con)
+    with db.transaktion(con):
+        anzahl = konten.geraete_vergessen(con, k["id"])
+    h.antwort(200, {"geraete": [], "tage": konten.GERAET_TAGE, "anzahl": anzahl},
+              extra=[h.cookie_setzen("", 0, GERAET_COOKIE + str(k["id"]))])
 
 
 def api_faktor_beginnen(h, con, daten):
@@ -1893,6 +1935,9 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("POST", r"/api/zweiter-faktor/einschalten", api_faktor_einschalten),
     ("POST", r"/api/zweiter-faktor/ausschalten", api_faktor_ausschalten),
     ("POST", r"/api/zweiter-faktor/ersatzcodes", api_faktor_ersatzcodes),
+    ("GET", r"/api/konto/geraete", api_geraete),
+    ("POST", r"/api/konto/geraete/(\d+)/vergessen", api_geraet_vergessen),
+    ("POST", r"/api/konto/geraete/vergessen", api_geraete_vergessen),
     ("POST", r"/api/einladung/pruefen", api_einladung_pruefen),
     ("POST", r"/api/einladung/einloesen", api_einladung_einloesen),
     ("GET", r"/api/admin/konten", api_konten),

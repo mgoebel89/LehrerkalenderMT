@@ -796,6 +796,22 @@ MIGRATIONEN = [
     """
     ALTER TABLE aenderung ADD COLUMN inhalt TEXT NOT NULL DEFAULT ''
     """,
+    # 35: Vertraute Geraete (0.42.0): nach dem Code aus der App kann eine Lehrkraft das Geraet 30 Tage lang merken lassen;
+    #     dann reicht dort das Passwort. Gespeichert ist nur die Pruefsumme des Geraete-Cookies; `stand` wie beim
+    #     Sitzungs-Cookie (Passwortwechsel und Sperre machen den Eintrag ungueltig). Rein ergaenzend.
+    """
+    CREATE TABLE vertrautes_geraet (
+        id INTEGER PRIMARY KEY,
+        lehrkraft_id INTEGER NOT NULL REFERENCES lehrkraft(id) ON DELETE CASCADE,
+        kennung TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL DEFAULT '',
+        angelegt TEXT NOT NULL,
+        zuletzt TEXT NOT NULL,
+        ablauf INTEGER NOT NULL,
+        stand INTEGER NOT NULL
+    );
+    CREATE INDEX vertrautes_geraet_lehrkraft ON vertrautes_geraet(lehrkraft_id);
+    """,
 ]
 
 

@@ -28,6 +28,8 @@
     <h1 class="dreieck">Zweiter Schritt</h1>
     <p class="leise">Bitte den 6-stelligen Code aus deiner Authenticator-App eingeben. Ohne Handy geht auch einer deiner Ersatzcodes.</p>
     <label class="feld">Code<input id="code" name="code" autocomplete="one-time-code" inputmode="numeric" required></label>
+    <label class="haken"><input type="checkbox" id="merken">Diesem Gerät 30 Tage vertrauen</label>
+    <p class="leise klein merken-hinweis">Dann reicht hier 30 Tage lang das Passwort. Nicht an Rechnern, die andere mitbenutzen.</p>
     <div class="fehlertext" id="code-fehler" role="alert"></div>
     <button class="haupt" type="submit">Bestätigen</button>
   </form>

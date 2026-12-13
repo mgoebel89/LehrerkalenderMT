@@ -6,6 +6,11 @@ Cookie-Inhalt: <id>.<ablauf>.<stand>.<signatur>. `stand` steigt bei Passwortwech
 bestehenden Anmeldungen ungueltig werden. Abmelden merkt sich die Signatur bis zum Ablauf.
 Mit zweitem Faktor gibt die Passwortpruefung nur einen kurzlebigen Zwischenschein (<id>.<ablauf>.<stand>.2f.<signatur>)
 zurueck; erst der Code aus der App macht daraus eine Anmeldung.
+
+Vertraute Geraete (0.42.0): Wer beim Code "Diesem Geraet 30 Tage vertrauen" anhakt, bekommt ein eigenes Cookie je Konto
+(Zufallswert, in der Datenbank nur seine Pruefsumme). Solange es gilt, reicht auf diesem Geraet das Passwort. Es gilt
+30 Tage ab der Code-Eingabe (ohne Verlaengerung) und erlischt bei Passwortwechsel, Sperre, Aus- oder Zuruecksetzen des
+zweiten Faktors und wenn die Lehrkraft das Geraet unter Einstellungen > Konto vergisst.
 """
 import datetime
 import hashlib
@@ -132,6 +137,8 @@ def aendern(con, lehrkraft_id, name=None, rolle=None, gesperrt=None):
         # sperren beendet alle Anmeldungen (stand + 1)
         con.execute("UPDATE lehrkraft SET gesperrt = ?, stand = stand + ? WHERE id = ?",
                     (1 if gesperrt else 0, 1 if gesperrt else 0, lehrkraft_id))
+        if gesperrt:
+            geraete_vergessen(con, lehrkraft_id)
     return holen(con, lehrkraft_id)
 
 
@@ -191,6 +198,7 @@ def passwort_setzen(con, lehrkraft_id, passwort, vorlaeufig):
     pw = passwort_hash(passwort)
     con.execute("UPDATE lehrkraft SET pw = ?, pw_vorlaeufig = ?, stand = stand + 1 WHERE id = ?",
                 (pw, 1 if vorlaeufig else 0, lehrkraft_id))
+    geraete_vergessen(con, lehrkraft_id)
 
 
 def passwort_aendern(con, lehrkraft_id, alt, neu):
@@ -229,10 +237,13 @@ def _passwort_pruefen(con, kuerzel, passwort):
     return zeile
 
 
-def anmelden(con, kuerzel, passwort, uhr=None):
+def anmelden(con, kuerzel, passwort, uhr=None, geraete=None):
     """Prueft Kuerzel und Passwort. Rueckgabe: (Cookie-Wert, Kontoangaben, None) oder, wenn der zweite Faktor an ist,
-    (None, Kontoangaben, Zwischenschein)."""
+    (None, Kontoangaben, Zwischenschein). geraete: {Konto-Nr.: Wert des Geraete-Cookies}; ist dieses Geraet fuer das
+    Konto noch vertraut, entfaellt der Code."""
     zeile = _passwort_pruefen(con, kuerzel, passwort)
+    if zeile["totp"] and geraet_pruefen(con, zeile["id"], (geraete or {}).get(zeile["id"]), uhr):
+        return sitzung_erzeugen(con, zeile["id"], uhr), oeffentlich(zeile), None
     if zeile["totp"]:
         ablauf = int((time.time() if uhr is None else uhr) + ZWISCHEN_S)
         text = "%d.%d.%d.2f" % (zeile["id"], ablauf, zeile["stand"])
@@ -289,6 +300,7 @@ def totp_ausschalten(con, lehrkraft_id, passwort):
     if not passwort_stimmt(zeile["pw"], passwort):
         raise KontoFehler("Das Passwort stimmt nicht.")
     con.execute("UPDATE lehrkraft SET totp = '', totp_zuletzt = 0, ersatzcodes = '[]' WHERE id = ?", (lehrkraft_id,))
+    geraete_vergessen(con, lehrkraft_id)
 
 
 def totp_zuruecksetzen(con, lehrkraft_id):
@@ -296,6 +308,7 @@ def totp_zuruecksetzen(con, lehrkraft_id):
     if holen(con, lehrkraft_id) is None:
         raise KontoFehler("Dieses Konto gibt es nicht.")
     con.execute("UPDATE lehrkraft SET totp = '', totp_zuletzt = 0, ersatzcodes = '[]' WHERE id = ?", (lehrkraft_id,))
+    geraete_vergessen(con, lehrkraft_id)
 
 
 def ersatzcodes_erneuern(con, lehrkraft_id):
@@ -305,6 +318,89 @@ def ersatzcodes_erneuern(con, lehrkraft_id):
     klar, summen = totp.ersatzcodes_neu()
     con.execute("UPDATE lehrkraft SET ersatzcodes = ? WHERE id = ?", (json.dumps(summen), lehrkraft_id))
     return klar
+
+
+# --- Vertraute Geraete (0.42.0) ---
+
+GERAET_TAGE = 30
+GERAET_S = GERAET_TAGE * 86400
+GERAETE_MAX = 20   # je Konto; beim Merken eines weiteren faellt das aelteste weg
+
+
+def _kennung(wert):
+    return hashlib.sha256(wert.encode("utf-8")).hexdigest()
+
+
+def geraet_name(user_agent):
+    """Kurze Beschreibung aus dem User-Agent, z. B. "Chrome unter Linux" (nur zum Wiedererkennen in der Liste)."""
+    ua = user_agent or ""
+    browser = next((n for k, n in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chromium/", "Chromium"),
+                                   ("Chrome/", "Chrome"), ("Safari/", "Safari")) if k in ua), "Browser")
+    system = next((n for k, n in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("CrOS", "ChromeOS"),
+                                  ("Windows", "Windows"), ("Macintosh", "macOS"), ("Linux", "Linux")) if k in ua), "")
+    return "%s unter %s" % (browser, system) if system else browser
+
+
+def _ablauf_zu_tag(ablauf):
+    t = datetime.datetime.fromtimestamp(ablauf, db.ZONE) if db.ZONE else datetime.datetime.fromtimestamp(ablauf)
+    return t.date().isoformat()
+
+
+def geraet_merken(con, lehrkraft_id, name, uhr=None):
+    """Neues vertrautes Geraet fuer das Konto (nach dem Code). Rueckgabe: Wert fuer das Geraete-Cookie (nur jetzt im
+    Klartext)."""
+    zeile = con.execute("SELECT stand, totp FROM lehrkraft WHERE id = ?", (lehrkraft_id,)).fetchone()
+    if zeile is None or not zeile["totp"]:
+        raise KontoFehler("Ein Gerät lässt sich nur mit eingeschaltetem zweiten Faktor merken.")
+    jetzt_s = int(time.time() if uhr is None else uhr)
+    con.execute("DELETE FROM vertrautes_geraet WHERE lehrkraft_id = ? AND (ablauf < ? OR stand != ?)",
+                (lehrkraft_id, jetzt_s, zeile["stand"]))
+    zuviel = con.execute("SELECT id FROM vertrautes_geraet WHERE lehrkraft_id = ? ORDER BY ablauf DESC, id DESC "
+                         "LIMIT -1 OFFSET ?", (lehrkraft_id, GERAETE_MAX - 1)).fetchall()
+    for z in zuviel:
+        con.execute("DELETE FROM vertrautes_geraet WHERE id = ?", (z["id"],))
+    wert = secrets.token_urlsafe(32)
+    jetzt_text = db.jetzt()
+    con.execute("INSERT INTO vertrautes_geraet (lehrkraft_id, kennung, name, angelegt, zuletzt, ablauf, stand) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)", (lehrkraft_id, _kennung(wert), (name or "Browser")[:60], jetzt_text,
+                                                 jetzt_text, jetzt_s + GERAET_S, zeile["stand"]))
+    return wert
+
+
+def geraet_pruefen(con, lehrkraft_id, wert, uhr=None):
+    """True, wenn das Geraete-Cookie fuer dieses Konto noch gilt (und vermerkt die Nutzung)."""
+    if not wert or len(wert) > 100:
+        return False
+    z = con.execute("SELECT g.id, g.ablauf, g.stand, l.stand AS l_stand, l.totp, l.gesperrt FROM vertrautes_geraet g "
+                    "JOIN lehrkraft l ON l.id = g.lehrkraft_id WHERE g.kennung = ? AND g.lehrkraft_id = ?",
+                    (_kennung(wert), lehrkraft_id)).fetchone()
+    if z is None or not z["totp"] or z["gesperrt"] or z["stand"] != z["l_stand"]:
+        return False
+    if z["ablauf"] < (time.time() if uhr is None else uhr):
+        return False
+    con.execute("UPDATE vertrautes_geraet SET zuletzt = ? WHERE id = ?", (db.jetzt(), z["id"]))
+    return True
+
+
+def geraete(con, lehrkraft_id, wert=None, uhr=None):
+    """Noch gueltige vertraute Geraete des Kontos; `dieses` markiert das Geraet mit dem Cookie-Wert `wert`."""
+    jetzt_s = time.time() if uhr is None else uhr
+    kennung = _kennung(wert) if wert else None
+    zeilen = con.execute("SELECT g.* FROM vertrautes_geraet g JOIN lehrkraft l ON l.id = g.lehrkraft_id "
+                         "WHERE g.lehrkraft_id = ? AND g.ablauf >= ? AND g.stand = l.stand AND l.totp != '' "
+                         "ORDER BY g.zuletzt DESC, g.id DESC", (lehrkraft_id, jetzt_s)).fetchall()
+    return [{"id": z["id"], "name": z["name"], "angelegt": z["angelegt"], "zuletzt": z["zuletzt"],
+             "bis": _ablauf_zu_tag(z["ablauf"]), "dieses": z["kennung"] == kennung} for z in zeilen]
+
+
+def geraet_vergessen(con, lehrkraft_id, geraet_id):
+    if con.execute("DELETE FROM vertrautes_geraet WHERE id = ? AND lehrkraft_id = ?", (geraet_id, lehrkraft_id)).rowcount == 0:
+        raise KontoFehler("Dieses Gerät ist nicht (mehr) gemerkt.")
+
+
+def geraete_vergessen(con, lehrkraft_id):
+    """Alle vertrauten Geraete des Kontos; Rueckgabe: Anzahl."""
+    return con.execute("DELETE FROM vertrautes_geraet WHERE lehrkraft_id = ?", (lehrkraft_id,)).rowcount
 
 
 def sitzung_pruefen(con, token, uhr=None):
