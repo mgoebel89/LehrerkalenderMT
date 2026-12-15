@@ -273,14 +273,20 @@ const Wochenblatt = (() => {
 
   function merkerFeld(datum, beginn, klasseId) {
     const feld = el('input', { class: 'wb-mfeld', maxlength: 200, placeholder: '+ zu merken', 'aria-label': 'Neuer Merker ' + stdText(datum, beginn) });
+    // Enter speichert, danach zeichnet laden() neu; dabei verliert das Feld den Fokus und "blur" feuert ein
+    // zweites Mal mit demselben Text. Der Schalter verhindert, dass der Merker doppelt angelegt wird.
+    let laeuft = false;
     const anlegen = async () => {
       const text = feld.value.trim();
-      if (!text) return;
+      if (!text || laeuft) return;
+      laeuft = true;
       feld.disabled = true;
       try {
         await L.api('POST', '/api/termin', { art: 'merker', titel: text, datum, beginn, klasse_id: klasseId });
+        feld.value = '';
         await laden();
       } catch (e) {
+        laeuft = false;
         feld.disabled = false;
         L.meldung(e.message, true);
       }
