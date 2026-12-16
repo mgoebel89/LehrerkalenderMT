@@ -720,3 +720,120 @@ class Stufe4b(Basis):
         with db.transaktion(self.con):
             r = fragen_moodle.umwandeln(self.con, self.k, tid)
         self.assertEqual((r["teil"]["typ"], r["teil"]["daten"]["elemente"][0]), ("anordnung", "Sichtprüfung"))
+
+
+XML_4C = """<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="category"><category><text>$course$/top/Standard/Lernfeld 07/Stromlaufplan</text></category></question>
+  <question type="ddimageortext">
+    <name><text>Hauptstromkreis</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Beschriften Sie die Betriebsmittel.</p>]]></text></questiontext>
+    <generalfeedback format="html"><text></text></generalfeedback>
+    <defaultgrade>4.0000000</defaultgrade><penalty>0.3333333</penalty><hidden>0</hidden>
+    <shuffleanswers/>
+    <correctfeedback format="html"><text>Gut.</text></correctfeedback>
+    <file name="plan.png" path="/" encoding="base64">{hinten}</file>
+    <drag><no>1</no><text>Sicherung</text><draggroup>1</draggroup></drag>
+    <drag><no>2</no><text>Schütz</text><draggroup>1</draggroup></drag>
+    <drag><no>3</no><text>Motor</text><draggroup>1</draggroup><infinite/></drag>
+    <drag><no>4</no><text>Erde</text><draggroup>2</draggroup><file name="erde.png" path="/" encoding="base64">{klein}</file></drag>
+    <drag><no>5</no><text>Taster</text><draggroup>1</draggroup></drag>
+    <drop><text></text><no>1</no><choice>2</choice><xleft>100</xleft><ytop>50</ytop></drop>
+    <drop><text></text><no>2</no><choice>1</choice><xleft>20</xleft><ytop>10</ytop></drop>
+    <drop><text></text><no>3</no><choice>3</choice><xleft>150</xleft><ytop>80</ytop></drop>
+    <drop><text></text><no>4</no><choice>3</choice><xleft>50</xleft><ytop>80</ytop></drop>
+    <drop><text></text><no>5</no><choice>4</choice><xleft>0</xleft><ytop>90</ytop></drop>
+  </question>
+</quiz>""".replace("{hinten}", base64.b64encode(png(200, 100)).decode()).replace("{klein}", base64.b64encode(png(10, 8)).decode())
+
+
+class Stufe4c(Basis):
+    """Bild beschriften (Drag and Drop auf Bild, 0.45.0)."""
+
+    def bilder(self):
+        with db.transaktion(self.con):
+            return (fragen.bild_speichern(self.con, self.k["id"], base64.b64encode(png(200, 100)).decode(), "plan.png"),
+                    fragen.bild_speichern(self.con, self.k["id"], base64.b64encode(png(10, 8)).decode(), "erde.png"))
+
+    def neu(self, daten, name="Plan"):
+        if not hasattr(self, "kat4c"):
+            self.kat4c = self.kategorie("Stromlaufplan", lf=self.lf7)
+        with db.transaktion(self.con):
+            return fragen.aufgabe_speichern(self.con, self.k, {"kategorie_id": self.kat4c, "name": name, "teile": [
+                {"typ": "bildziel", "text": "<p>Beschriften Sie.</p>", "punkte": 3, "daten": daten}]})
+
+    def test_speichern_und_kopieren(self):
+        hinten, klein = self.bilder()
+        aid = self.neu({"bild": hinten, "mischen": False, "elemente": [
+            {"text": "Sicherung"}, {"text": "<b>Motor</b>", "unbegrenzt": True}, {"text": "", "bild": klein, "gruppe": 2}, {"text": "Taster"}],
+            "ziele": [{"element": 0, "x": 0.1, "y": 0.2}, {"element": 1, "x": "0,5", "y": 0.5}, {"element": 1, "x": 0.7, "y": 0.5},
+                      {"element": 2, "x": 0, "y": 1}]})
+        a = fragen.aufgabe_holen(self.con, self.k, aid)
+        d = a["teile"][0]["daten"]
+        self.assertEqual(d["bild"], hinten)
+        self.assertEqual(d["elemente"][1], {"text": "Motor", "bild": None, "gruppe": 1, "unbegrenzt": True})
+        self.assertEqual((d["elemente"][2]["bild"], d["elemente"][2]["gruppe"]), (klein, 2))
+        self.assertEqual(d["ziele"][1], {"element": 1, "x": 0.5, "y": 0.5})
+        self.assertFalse(d["mischen"])
+        self.assertEqual(fragen.aufgaben(self.con, self.k, self.kat4c)[0]["typen"], ["bildziel"])
+        # Bilder gehoeren zur Aufgabe und kommen beim Kopieren als eigene Bilder mit
+        self.assertEqual({r[0] for r in self.con.execute("SELECT aufgabe_id FROM aufgabe_bild WHERE id IN (?, ?)", (hinten, klein))}, {aid})
+        with db.transaktion(self.con):
+            kopie = fragen.aufgabe_kopieren(self.con, self.k, aid)
+        dk = fragen.aufgabe_holen(self.con, self.k, kopie)["teile"][0]["daten"]
+        self.assertNotIn(dk["bild"], (hinten, klein))
+        self.assertEqual(self.con.execute("SELECT aufgabe_id FROM aufgabe_bild WHERE id = ?", (dk["elemente"][2]["bild"],)).fetchone()[0], kopie)
+        for daten, fehler in (({"elemente": [{"text": "a"}], "ziele": [{"element": 0, "x": 0, "y": 0}]}, "Hintergrundbild"),
+                              ({"bild": hinten, "elemente": [], "ziele": []}, "mindestens ein Ziehelement"),
+                              ({"bild": hinten, "elemente": [{"text": "a"}], "ziele": []}, "mindestens ein Zielfeld"),
+                              ({"bild": hinten, "elemente": [{"text": " "}], "ziele": [{"element": 0, "x": 0, "y": 0}]}, "Element 1 ist leer"),
+                              ({"bild": hinten, "elemente": [{"text": "a"}], "ziele": [{"element": 3, "x": 0, "y": 0}]}, "zu keinem Element"),
+                              ({"bild": hinten, "elemente": [{"text": "a"}], "ziele": [{"element": 0, "x": 2, "y": 0}]}, "außerhalb"),
+                              ({"bild": hinten, "elemente": [{"text": "a"}], "ziele": [{"element": 0, "x": 0, "y": 0}] * 2}, "beliebig oft"),
+                              ({"bild": 99999, "elemente": [{"text": "a"}], "ziele": [{"element": 0, "x": 0, "y": 0}]}, "gibt es nicht")):
+            with self.subTest(fehler=fehler), self.assertRaisesRegex(fragen.FragenFehler, fehler):
+                self.neu(daten, name="Fehler")
+
+    def test_moodle_hin_und_zurueck(self):
+        with db.transaktion(self.con):
+            r = fragen_moodle.einlesen(self.con, self.k, XML_4C, self.bs)
+        self.assertEqual(r["aufgaben"], 1)
+        kat = {k["name"]: k["id"] for lf in fragen.sammlung(self.con, self.bs) for k in lf["kategorien"]}["Stromlaufplan"]
+        a = fragen.aufgaben(self.con, self.k, kat)[0]
+        self.assertEqual(a["typen"], ["bildziel"])
+        t = fragen.aufgabe_holen(self.con, self.k, a["id"])["teile"][0]
+        d = t["daten"]
+        self.assertEqual([e["text"] for e in d["elemente"]], ["Sicherung", "Schütz", "Motor", "Erde", "Taster"])
+        self.assertEqual([e["unbegrenzt"] for e in d["elemente"]], [False, False, True, False, False])
+        self.assertIsNotNone(d["elemente"][3]["bild"])
+        self.assertEqual(d["ziele"][:2], [{"element": 1, "x": 0.5, "y": 0.5}, {"element": 0, "x": 0.1, "y": 0.1}])
+        self.assertEqual((d["mischen"], d["rm_richtig"], t["punkte"]), (True, "Gut.", 4))
+        aus = fragen_moodle.exportieren(self.con, fragen_moodle.kategorie_aufgaben(self.con, kat))
+        q = ET.fromstring(aus.encode()).find("question[@type='ddimageortext']")
+        self.assertIsNotNone(q.find("shuffleanswers"))
+        self.assertEqual([(x.findtext("no"), x.findtext("text"), x.find("infinite") is not None, x.find("file") is not None) for x in q.findall("drag")][2:4],
+                         [("3", "Motor", True, False), ("4", "Erde", False, True)])
+        self.assertEqual([(x.findtext("choice"), x.findtext("xleft"), x.findtext("ytop")) for x in q.findall("drop")][:2],
+                         [("2", "100", "50"), ("1", "20", "10")])
+        self.assertTrue(q.find("file").text)
+        with db.transaktion(self.con):
+            fragen_moodle.einlesen(self.con, self.k, aus.replace("Lernfeld 07/Stromlaufplan", "Lernfeld 07/Zurueck"), self.bs)
+        kat2 = {k["name"]: k["id"] for lf in fragen.sammlung(self.con, self.bs) for k in lf["kategorien"]}["Zurueck"]
+        t2 = fragen.aufgabe_holen(self.con, self.k, fragen.aufgaben(self.con, self.k, kat2)[0]["id"])["teile"][0]
+        self.assertEqual(t2["daten"]["ziele"], d["ziele"])
+
+    def test_umwandeln(self):
+        hinten, _ = self.bilder()
+        aid = self.neu({"bild": hinten, "elemente": [{"text": "a"}], "ziele": [{"element": 0, "x": 0, "y": 0}]}, name="Roh")
+        q = ET.fromstring(XML_4C.encode()).find("question[@type='ddimageortext']")
+        with db.transaktion(self.con):
+            self.con.execute("UPDATE aufgabe_teil SET typ = 'roh', daten = ? WHERE aufgabe_id = ?",
+                             (json.dumps({"moodle_typ": "ddimageortext", "xml": ET.tostring(q, encoding="unicode")}), aid))
+        tid = fragen.aufgabe_holen(self.con, self.k, aid)["teile"][0]["id"]
+        with db.transaktion(self.con):
+            r = fragen_moodle.umwandeln(self.con, self.k, tid)
+        self.assertEqual((r["teil"]["typ"], len(r["teil"]["daten"]["ziele"])), ("bildziel", 5))
+        with db.transaktion(self.con):         # gespeichert wird erst mit der Aufgabe; dann gehoert das Bild zu ihr
+            fragen.aufgabe_speichern(self.con, self.k, {"kategorie_id": self.kat4c, "name": "Roh", "teile": [r["teil"]]}, aid)
+        d = fragen.aufgabe_holen(self.con, self.k, aid)["teile"][0]["daten"]
+        self.assertEqual(self.con.execute("SELECT aufgabe_id FROM aufgabe_bild WHERE id = ?", (d["bild"],)).fetchone()[0], aid)

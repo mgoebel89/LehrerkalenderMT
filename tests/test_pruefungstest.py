@@ -534,3 +534,36 @@ class Latex(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Stufe4c(Basis):
+    """Bild beschriften auf Papier (0.45.0)."""
+
+    def test_papier(self):
+        with db.transaktion(self.con):
+            hinten = fragen.bild_speichern(self.con, self.k["id"], base64.b64encode(png(200, 100)).decode(), "plan.png")
+            self.bz = fragen.aufgabe_speichern(self.con, self.k, {"kategorie_id": self.kat, "name": "Plan", "teile": [
+                {"typ": "bildziel", "text": "<p>Beschriften Sie den Plan.</p>", "punkte": 3, "daten": {"bild": hinten, "elemente": [
+                    {"text": "Sicherung"}, {"text": "Schütz"}, {"text": "Motor"}, {"text": "Taster"}],
+                    "ziele": [{"element": 2, "x": 0.6, "y": 0.7}, {"element": 0, "x": 0.1, "y": 0.1}, {"element": 1, "x": 0.5, "y": 0.1}]}}]})
+        self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": self.bz}], druck={"varianten": 2, "mischen": True, "deckblatt": False})
+        t = fragen.aufgabe_holen(self.con, self.k, self.bz)["teile"][0]
+        druck = pruefungstest.holen(self.con, self.k, self.pid)["druck"]
+        r = pruefungstest.reihe(self.pid, t, druck, 0)
+        self.assertEqual(sorted(r), [0, 1, 2, 3])
+        self.assertNotEqual(r, [0, 1, 2, 3])
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "test", "A")
+        a = Stufe4b.text(self, pdf)
+        self.assertIn("Tragen Sie den Buchstaben des passenden Begriffs", a)
+        for pos, i in enumerate(r):
+            self.assertIn("%s)" % "abcd"[pos], a)
+        lage = [a.index(["Sicherung", "Schütz", "Motor", "Taster"][i]) for i in r]
+        self.assertEqual(lage, sorted(lage))
+        # Loesung: Kaestchen von oben nach unten (bei gleicher Hoehe von links): Sicherung, Schuetz, Motor
+        kurz = " ".join("%d%s" % (n, "abcd"[r.index(e)]) for n, e in enumerate((0, 1, 2), 1))
+        l = pruefungstest.loesung(fragen.aufgabe_holen(self.con, self.k, self.bz), t, {}, {}, {}, {}, r)
+        self.assertEqual(l["kurz"], kurz)
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "loesung", "A")
+        self.assertIn("1. %s) Sicherung" % "abcd"[r.index(0)], Stufe4b.text(self, pdf))
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "liste")
+        self.assertIn(kurz, Stufe4b.text(self, pdf))

@@ -12,9 +12,10 @@ const Fragen = (() => {
   let ort = null;
 
   const TYP = { multichoice: 'Multiple Choice', numerisch: 'Numerisch', berechnet: 'Berechnet', freitext: 'Freitext', wahrfalsch: 'Wahr/Falsch',
-    zuordnung: 'Zuordnung', lueckentext: 'Lückentext', anordnung: 'Anordnung', berechnet_mc: 'Berechnete MC', roh: 'aus Moodle' };
-  const NEU = ['multichoice', 'wahrfalsch', 'zuordnung', 'lueckentext', 'anordnung', 'numerisch', 'berechnet', 'berechnet_mc', 'freitext'];
-  const UMWANDELBAR = ['truefalse', 'match', 'gapselect', 'ddwtos', 'ordering'];
+    zuordnung: 'Zuordnung', lueckentext: 'Lückentext', anordnung: 'Anordnung', berechnet_mc: 'Berechnete MC', bildziel: 'Bild beschriften',
+    roh: 'aus Moodle' };
+  const NEU = ['multichoice', 'wahrfalsch', 'zuordnung', 'lueckentext', 'anordnung', 'bildziel', 'numerisch', 'berechnet', 'berechnet_mc', 'freitext'];
+  const UMWANDELBAR = ['truefalse', 'match', 'gapselect', 'ddwtos', 'ordering', 'ddimageortext'];
   const typArt = t => (t.typ === 'berechnet' && t.daten && t.daten.auswahl ? 'berechnet_mc' : t.typ);   // berechnete MC = berechnet mit Antwortliste   // Moodle-Typen, die „aus Moodle“ bearbeitbar werden koennen
   const RM = ['rm_richtig', 'rm_teilweise', 'rm_falsch'];             // Moodle-Rueckmeldungen: nur durchreichen
   const rueckmeldungen = d => Object.fromEntries(RM.filter(k => d[k]).map(k => [k, d[k]]));
@@ -45,7 +46,8 @@ const Fragen = (() => {
 
   // --- Bilder: im Browser verkleinern (hoechstens 1600 Pixel, PNG oder bei grossen Bildern JPEG) ---
 
-  async function verkleinern(blob, kante = 1600) {
+  // kasten = [Breite, Hoehe]: in diesen Rahmen einpassen (z. B. kleine Ziehelemente), sonst laengste Kante = kante
+  async function verkleinern(blob, kante = 1600, kasten = null) {
     const url = URL.createObjectURL(blob);
     try {
       const bild = await new Promise((ok, fehler) => {
@@ -54,7 +56,8 @@ const Fragen = (() => {
         i.onerror = () => fehler(new Error('Das Bild lässt sich nicht lesen.'));
         i.src = url;
       });
-      const f = Math.min(1, kante / Math.max(bild.naturalWidth, bild.naturalHeight));
+      const f = kasten ? Math.min(1, kasten[0] / bild.naturalWidth, kasten[1] / bild.naturalHeight)
+        : Math.min(1, kante / Math.max(bild.naturalWidth, bild.naturalHeight));
       if (f === 1 && blob.size <= 400 * 1024 && /image\/(png|jpeg|gif)/.test(blob.type)) {
         return await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
       }
@@ -70,9 +73,9 @@ const Fragen = (() => {
     } finally { URL.revokeObjectURL(url); }
   }
 
-  async function bildHochladen(datei) {
+  async function bildHochladen(datei, kante = 1600, kasten = null) {
     if (!/^image\//.test(datei.type)) throw new Error('Bitte ein Bild wählen (PNG, JPEG oder GIF).');
-    const bild = await verkleinern(datei);
+    const bild = await verkleinern(datei, kante, kasten);
     return L.api('POST', '/api/aufgabenbild', { bild, name: datei.name || 'bild' });
   }
 
@@ -314,6 +317,7 @@ const Fragen = (() => {
     if (typ === 'wahrfalsch') t.daten = { richtig: true, feedback_wahr: '', feedback_falsch: '' };
     if (typ === 'zuordnung') t.daten = { mischen: true, paare: [0, 1, 2].map(() => ({ frage: '', antwort: '' })), ablenker: [] };
     if (typ === 'anordnung') t.daten = { elemente: ['', '', ''], bewertung: 'ABSOLUTE_POSITION', layout: 'VERTICAL', auswahl: 'ALL', anzahl: 0, nummerierung: 'none' };
+    if (typ === 'bildziel') t.daten = { bild: null, mischen: true, elemente: [{ text: '', bild: null, gruppe: 1, unbegrenzt: false }], ziele: [] };
     if (typ === 'lueckentext') t.daten = { darstellung: 'auswahl', mischen: true, unbegrenzt: false, gruppen: [], ablenker: [] };
     if (typ === 'multichoice') t.daten = { einzeln: true, mischen: true, nummerierung: 'abc',
       antworten: [0, 1, 2, 3].map(i => ({ text: '', anteil: i === 0 ? 100 : 0, feedback: '' })) };
@@ -519,6 +523,7 @@ const Fragen = (() => {
     if (t.typ === 'zuordnung') return zuordnungFelder(t.daten);
     if (t.typ === 'lueckentext') return lueckeFelder(t.daten, text);
     if (t.typ === 'anordnung') return anordnungFelder(t.daten);
+    if (t.typ === 'bildziel') return bildzielFelder(t.daten);
     if (t.typ === 'numerisch') return numFelder(t.daten);
     if (t.typ === 'freitext') return freitextFelder(t.daten);
     if (t.typ === 'berechnet' && t.daten.zeilen) return berechnetFelder(t.daten, R);
@@ -681,6 +686,235 @@ const Fragen = (() => {
         sichern();
         return Object.assign({ elemente: elemente.filter(x => x && x.replace(/<[^>]*>|&nbsp;|\s/g, '') || /<img/.test(x || '')), bewertung: bewertung.value,
           layout: d.layout || 'VERTICAL', auswahl: d.auswahl || 'ALL', anzahl: d.anzahl || 0, nummerierung: d.nummerierung || 'none' }, rueckmeldungen(d));
+      },
+    };
+  }
+
+  // Bild beschriften (Moodle „ddimageortext“, Drag and Drop auf Bild): Hintergrundbild (max. 800 px breit), Ziehelemente als
+  // Text oder kleines Bild (max. 150 × 100 px), Zielfelder per Klick ins Bild setzen und mit der Maus verschieben. Lage als
+  // Anteil am Bild (0–1), die linke obere Ecke des Felds. Element ohne Zielfeld = Ablenker.
+  const GRUPPENFARBE = ['#00639C', '#9fb400', '#D4005E', '#7B4FA0', '#e08a00', '#2a9d8f', '#5d6779', '#b5651d'];
+  const bildAdresse = id => '/api/aufgabenbild/' + id;
+  const masse = {};          // Bild-Id -> [Breite, Hoehe] (fuer die Feldgroesse)
+  function bildMasse(id, fertig) {
+    if (!id || masse[id]) return;
+    const i = new Image();
+    i.onload = () => { masse[id] = [i.naturalWidth, i.naturalHeight]; fertig(); };
+    i.src = bildAdresse(id);
+  }
+
+  function bildzielFelder(d) {
+    let hinten = d.bild || null;
+    const elemente = (d.elemente && d.elemente.length ? d.elemente : [{ text: '' }]).map(e => ({
+      text: e.text || '', bild: e.bild || null, gruppe: e.gruppe || 1, unbegrenzt: !!e.unbegrenzt }));
+    const ziele = (d.ziele || []).map(z => ({ element: z.element, x: z.x, y: z.y }));
+    let gewaehlt = 0;
+    const mischen = el('input', { type: 'checkbox', checked: d.mischen !== false ? true : null });
+    const flaeche = el('div', { class: 'fr-bz-flaeche', tabindex: 0, 'aria-label': 'Hintergrundbild: Klick setzt das Zielfeld des gewählten Elements, Strg+V fügt ein Bild ein' });
+    const info = el('div', { class: 'fr-bz-info' });
+    const bildZeile = el('div', { class: 'zeile' });
+    const liste = el('div', { class: 'fr-bz-liste' });
+    const datei = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif', hidden: true });
+    const elementDatei = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif', hidden: true });
+    let elementZiel = null;      // Index des Elements, das gerade ein Bild bekommt (null = neues Element)
+
+    // Feldgroesse in Bildpixeln wie in Moodle: so gross wie das groesste Element der Gruppe
+    const elementGroesse = e => {
+      if (e.bild) return masse[e.bild] || [60, 40];
+      return [Math.min(300, 18 + 8 * Math.max(3, e.text.length)), 30];
+    };
+    const feldGroesse = g => elemente.filter(e => e.gruppe === g).map(elementGroesse)
+      .reduce((a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1])], [20, 20]);
+    const elementName = (e, i) => e.text || (e.bild ? 'Bild ' + (i + 1) : 'Element ' + (i + 1));
+    const inhalt = (e, i, klein) => e.bild ? el('img', { src: bildAdresse(e.bild), alt: elementName(e, i), class: klein ? 'fr-bz-mini' : 'fr-bz-daumen' })
+      : el('span', { text: e.text || '…' });
+
+    const hochladen = async (blob, element) => {
+      try {
+        if (element === undefined) {
+          const r = await bildHochladen(blob, 800, [800, 800]);
+          hinten = r.id;
+          bildMasse(hinten, zeichnen);
+        } else {
+          const r = await bildHochladen(blob, 150, [150, 100]);
+          if (element === null) {
+            // eigene Gruppe fuer Bilder: die der anderen Bilder, sonst die erste, die kein Text nutzt
+            const bildGruppe = (elemente.find(e => e.bild) || {}).gruppe
+              || [1, 2, 3, 4, 5, 6, 7, 8].find(g => !elemente.some(e => !e.bild && e.gruppe === g)) || 1;
+            elemente.push({ text: '', bild: r.id, gruppe: bildGruppe, unbegrenzt: false });
+            gewaehlt = elemente.length - 1;
+          } else elemente[element].bild = r.id;
+          bildMasse(r.id, zeichnen);
+        }
+        zeichnen();
+      } catch (e) { L.meldung(e.message, true); }
+    };
+    datei.addEventListener('change', () => { if (datei.files[0]) hochladen(datei.files[0]); datei.value = ''; });
+    elementDatei.addEventListener('change', () => { if (elementDatei.files[0]) hochladen(elementDatei.files[0], elementZiel); elementDatei.value = ''; });
+    flaeche.addEventListener('paste', ev => {
+      const f = [...(ev.clipboardData || {}).files || []].find(x => /^image\//.test(x.type));
+      if (f) { ev.preventDefault(); hochladen(f); }
+    });
+    flaeche.addEventListener('dragover', ev => ev.preventDefault());
+    flaeche.addEventListener('drop', ev => {
+      const f = [...(ev.dataTransfer || {}).files || []].find(x => /^image\//.test(x.type));
+      if (f) { ev.preventDefault(); hochladen(f); }
+    });
+
+    // Klick ins Bild: Zielfeld des gewaehlten Elements setzen bzw. dorthin verschieben; „beliebig oft“ legt ein weiteres an
+    const lage = (ev, bild) => {
+      const r = bild.getBoundingClientRect();
+      return [Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))];
+    };
+    const einpassen = z => {
+      const b = masse[hinten];
+      if (!b) return;
+      const [w, h] = feldGroesse(elemente[z.element].gruppe);
+      z.x = Math.round(Math.min(Math.max(0, z.x), Math.max(0, 1 - w / b[0])) * 10000) / 10000;
+      z.y = Math.round(Math.min(Math.max(0, z.y), Math.max(0, 1 - h / b[1])) * 10000) / 10000;
+    };
+    const setzen = (x, y) => {
+      if (!elemente[gewaehlt]) return;
+      const vorhanden = ziele.filter(z => z.element === gewaehlt);
+      let z;
+      if (vorhanden.length && !elemente[gewaehlt].unbegrenzt) z = vorhanden[vorhanden.length - 1];
+      else { z = { element: gewaehlt }; ziele.push(z); }
+      const b = masse[hinten] || [1, 1];
+      const [w, h] = feldGroesse(elemente[gewaehlt].gruppe);
+      z.x = x - w / b[0] / 2;       // Klick = Mitte des Felds
+      z.y = y - h / b[1] / 2;
+      einpassen(z);
+      zeichnen();
+    };
+
+    const zeichneFlaeche = () => {
+      if (!hinten) {
+        L.setzen(flaeche, el('div', { class: 'fr-bz-leer' }, 'Noch kein Hintergrundbild. ',
+          el('button', { type: 'button', onclick: () => datei.click() }, L.symbol('plus'), 'Bild wählen'),
+          el('span', { class: 'leise klein', text: ' oder hineinziehen bzw. mit Strg+V einfügen' })));
+        return;
+      }
+      const bild = el('img', { src: bildAdresse(hinten), alt: 'Hintergrundbild', draggable: 'false' });
+      const b = masse[hinten];
+      const felder = ziele.map((z, zi) => {
+        const e = elemente[z.element];
+        const [w, h] = feldGroesse(e.gruppe);
+        const farbe = GRUPPENFARBE[(e.gruppe - 1) % 8];
+        const weg = el('button', { type: 'button', class: 'fr-bz-weg', 'aria-label': 'Zielfeld entfernen', title: 'Zielfeld entfernen',
+          onclick: ev => { ev.stopPropagation(); ziele.splice(zi, 1); zeichnen(); } }, '×');
+        const feld = el('div', { class: 'fr-bz-feld' + (z.element === gewaehlt ? ' gewaehlt' : ''), title: elementName(e, z.element),
+          style: 'left:' + (z.x * 100) + '%;top:' + (z.y * 100) + '%;width:' + (b ? w / b[0] * 100 : 10) + '%;height:' + (b ? h / b[1] * 100 : 6)
+            + '%;border-color:' + farbe }, el('span', { class: 'fr-bz-nr', style: 'background:' + farbe, text: String(z.element + 1) }),
+          inhalt(e, z.element, true), weg);
+        // mit der Maus verschieben; ein Klick ohne Bewegung waehlt das Element
+        feld.addEventListener('pointerdown', ev => {
+          if (ev.target === weg || ev.button !== 0) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          const start = lage(ev, bild), x0 = z.x, y0 = z.y;
+          let bewegt = false;
+          feld.setPointerCapture(ev.pointerId);
+          const ziehen = e2 => {
+            const p = lage(e2, bild);
+            if (!bewegt && Math.abs(p[0] - start[0]) + Math.abs(p[1] - start[1]) < 0.005) return;
+            bewegt = true;
+            z.x = x0 + p[0] - start[0];
+            z.y = y0 + p[1] - start[1];
+            einpassen(z);
+            feld.style.left = z.x * 100 + '%';
+            feld.style.top = z.y * 100 + '%';
+          };
+          const los = () => {
+            feld.removeEventListener('pointermove', ziehen);
+            feld.removeEventListener('pointerup', los);
+            feld.removeEventListener('pointercancel', los);
+            if (!bewegt) gewaehlt = z.element;
+            zeichnen();
+          };
+          feld.addEventListener('pointermove', ziehen);
+          feld.addEventListener('pointerup', los);
+          feld.addEventListener('pointercancel', los);
+        });
+        return feld;
+      });
+      const rahmen = el('div', { class: 'fr-bz-bild', onclick: ev => { if (ev.target === bild || ev.target === rahmen) setzen(...lage(ev, bild)); } }, bild, felder);
+      L.setzen(flaeche, rahmen);
+    };
+
+    const zeichneListe = () => {
+      L.setzen(liste, el('div', { class: 'fr-bz-kopf' }, ['Nr', 'Inhalt', 'Gruppe', 'beliebig oft', 'Zielfelder', ''].map(x => el('span', { text: x }))),
+        elemente.map((e, i) => {
+          const anzahl = ziele.filter(z => z.element === i).length;
+          const farbe = GRUPPENFARBE[(e.gruppe - 1) % 8];
+          const textFeld = e.bild ? null : el('input', { type: 'text', value: e.text, maxlength: 100, placeholder: 'Begriff', 'aria-label': 'Begriff ' + (i + 1),
+            oninput: ev => { e.text = ev.target.value; zeichneFlaeche(); } });
+          const gruppe = el('select', { class: 'fr-gruppe', 'aria-label': 'Gruppe von Element ' + (i + 1),
+            onchange: ev => { e.gruppe = Number(ev.target.value); ziele.forEach(einpassen); zeichnen(); } },
+            [1, 2, 3, 4, 5, 6, 7, 8].map(g => el('option', { value: g, text: String(g), selected: g === e.gruppe ? true : null })));
+          const oft = el('input', { type: 'checkbox', checked: e.unbegrenzt ? true : null, 'aria-label': 'Element ' + (i + 1) + ' beliebig oft verwendbar',
+            onchange: ev => {
+              e.unbegrenzt = ev.target.checked;
+              if (!e.unbegrenzt) {   // ohne „beliebig oft“ hoechstens ein Zielfeld
+                let erstes = true;
+                for (let k = ziele.length - 1; k >= 0; k--) if (ziele[k].element === i) { if (!erstes) ziele.splice(k, 1); erstes = false; }
+              }
+              zeichnen();
+            } });
+          return el('div', { class: 'fr-bz-zeile' + (i === gewaehlt ? ' gewaehlt' : '') },
+            el('span', { class: 'fr-bz-nr', style: 'background:' + farbe, text: String(i + 1) }),
+            e.bild ? el('span', { class: 'zeile' }, inhalt(e, i), el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Bild von Element ' + (i + 1) + ' ersetzen',
+              title: 'Bild ersetzen', onclick: () => { elementZiel = i; elementDatei.click(); } }, L.symbol('stift'))) : textFeld,
+            gruppe, el('label', { class: 'zeile' }, oft),
+            el('span', { class: 'klein' + (anzahl ? '' : ' leise'), text: anzahl ? anzahl + (anzahl === 1 ? ' Feld' : ' Felder') : 'Ablenker' }),
+            el('span', { class: 'fr-bz-knoepfe' },
+              el('button', { type: 'button', class: i === gewaehlt ? 'haupt' : '', 'aria-pressed': i === gewaehlt ? 'true' : 'false',
+                onclick: () => { gewaehlt = i; zeichnen(); flaeche.focus(); } }, i === gewaehlt ? 'gewählt' : 'wählen'),
+              el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Element ' + (i + 1) + ' entfernen', disabled: elemente.length <= 1 ? true : null,
+                onclick: () => {
+                  elemente.splice(i, 1);
+                  for (let k = ziele.length - 1; k >= 0; k--) {
+                    if (ziele[k].element === i) ziele.splice(k, 1);
+                    else if (ziele[k].element > i) ziele[k].element--;
+                  }
+                  gewaehlt = Math.min(gewaehlt, elemente.length - 1);
+                  zeichnen();
+                } }, L.symbol('muell'))));
+        }));
+    };
+
+    const zeichnen = () => {
+      const b = masse[hinten];
+      L.setzen(bildZeile, el('span', { class: 'fr-label', text: 'Hintergrundbild' }),
+        hinten ? el('button', { type: 'button', onclick: () => datei.click() }, 'Bild ersetzen') : null,
+        el('span', { class: 'leise klein', text: hinten ? (b ? b[0] + ' × ' + b[1] + ' px · ' : '') + 'Bild hineinziehen oder mit Strg+V einfügen' : '' }), datei, elementDatei);
+      const e = elemente[gewaehlt];
+      L.setzen(info, hinten && e ? el('span', {}, 'Gewählt: ', el('b', { text: (gewaehlt + 1) + ' ' + elementName(e, gewaehlt) }), '. Ein Klick ins Bild '
+        + (e.unbegrenzt ? 'setzt ein weiteres Zielfeld. ' : 'setzt sein Zielfeld oder verschiebt es dorthin. ') + 'Felder lassen sich mit der Maus verschieben.') : null);
+      info.hidden = !hinten;
+      zeichneFlaeche();
+      zeichneListe();
+    };
+    bildMasse(hinten, zeichnen);
+    elemente.forEach(e => bildMasse(e.bild, zeichnen));
+    zeichnen();
+    return {
+      element: el('div', { class: 'stapel', style: 'gap:10px' }, bildZeile, info, flaeche,
+        el('div', { class: 'fr-label', text: 'Ziehelemente' }), liste,
+        el('div', { class: 'zeile' },
+          el('button', { type: 'button', onclick: () => { elemente.push({ text: '', bild: null, gruppe: 1, unbegrenzt: false }); gewaehlt = elemente.length - 1; zeichnen();
+            const f = liste.querySelectorAll('input[type=text]'); if (f.length) f[f.length - 1].focus(); } }, L.symbol('plus'), 'Text'),
+          el('button', { type: 'button', onclick: () => { elementZiel = null; elementDatei.click(); } }, L.symbol('plus'), 'Bild')),
+        el('label', { class: 'zeile' }, mischen, 'Elemente mischen'),
+        el('p', { class: 'leise klein', text: 'In Moodle heißt dieser Fragetyp „Drag and Drop auf Bild“. Ein Element ohne Zielfeld ist ein Ablenker. '
+          + 'Ein Zielfeld nimmt nur Elemente seiner Gruppe an und ist so groß wie das größte Element dieser Gruppe – kleine Bilder kommen deshalb '
+          + 'in eine eigene Gruppe. Jedes richtig belegte Feld bringt seinen Anteil der Punkte. Auf Papier steht im Bild an jedem Feld ein Kästchen '
+          + 'für den Buchstaben, darunter die Begriffe.' })),
+      wert: () => {
+        const neu = [], alt = [];
+        elemente.forEach((e, i) => { const leer = !e.bild && !e.text.trim(); alt.push(leer ? -1 : neu.length); if (!leer) neu.push(e); });
+        return Object.assign({ bild: hinten, mischen: mischen.checked,
+          elemente: neu.map(e => ({ text: e.bild ? e.text : e.text.trim(), bild: e.bild, gruppe: e.gruppe, unbegrenzt: e.unbegrenzt })),
+          ziele: ziele.filter(z => alt[z.element] >= 0).map(z => ({ element: alt[z.element], x: z.x, y: z.y })) }, rueckmeldungen(d));
       },
     };
   }

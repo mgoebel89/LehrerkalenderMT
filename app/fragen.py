@@ -20,6 +20,10 @@ Fragetypen der Teilaufgaben (daten als JSON):
   berechnet mit "auswahl": berechnete Multiple Choice (Stufe 4b, Moodle "calculatedmulti"): Rechnung wie oben, dazu
                auswahl = {einzeln, mischen, nummerierung, antworten: [{formel, anteil, einheit, feedback}]}; jede Antwort ist eine
                Formel aus Variablen und Zeilen, gerundet wie das Ergebnis (stellen, stellenart)
+  bildziel     Bild beschriften (Stufe 4c, Moodle "ddimageortext"): {bild (Id des Hintergrundbilds), elemente [{text, bild (Id
+               oder None), gruppe 1-8, unbegrenzt}], ziele [{element (Index), x, y}], mischen}; x/y = linke obere Ecke des
+               Zielfelds als Anteil von Bildbreite/-hoehe (0-1), damit Verkleinern die Lage nicht verschiebt. Elemente ohne
+               Zielfeld sind Ablenker; mehrere Zielfelder je Element nur mit "unbegrenzt"
   roh          andere Moodle-Fragetypen: {moodle_typ, xml}, werden unveraendert wieder exportiert
 
 Sichtbar ist die Sammlung fuer alle Lehrkraefte (wie die Bausteine der Planung, je Bildungsgang); aendern darf nur,
@@ -43,8 +47,8 @@ natuerlich = grunddaten.natuerlich
 
 TYPEN = {"multichoice": "Multiple Choice", "numerisch": "Numerisch", "freitext": "Freitext", "berechnet": "Berechnet",
          "wahrfalsch": "Wahr/Falsch", "zuordnung": "Zuordnung", "lueckentext": "Lückentext", "anordnung": "Anordnung",
-         "berechnet_mc": "Berechnete MC", "roh": "aus Moodle"}
-NEU_ERLAUBT = ("multichoice", "numerisch", "freitext", "berechnet", "wahrfalsch", "zuordnung", "lueckentext", "anordnung")   # roh nur beim Import
+         "berechnet_mc": "Berechnete MC", "bildziel": "Bild beschriften", "roh": "aus Moodle"}
+NEU_ERLAUBT = ("multichoice", "numerisch", "freitext", "berechnet", "wahrfalsch", "zuordnung", "lueckentext", "anordnung", "bildziel")   # roh nur beim Import
 # Moodle "ordering": Bewertung (gradingtype) und weitere Einstellungen, die beim Import erhalten bleiben
 ANORDNUNG_BEWERTUNG = ("ABSOLUTE_POSITION", "RELATIVE_NEXT_EXCLUDE_LAST", "ALL_OR_NOTHING", "RELATIVE_NEXT_INCLUDE_LAST",
                        "RELATIVE_ONE_PREVIOUS_AND_NEXT", "RELATIVE_ALL_PREVIOUS_AND_NEXT", "LONGEST_ORDERED_SUBSET",
@@ -58,6 +62,12 @@ MAX_TEXT = 200000
 MAX_BILD = 8 * 1024 * 1024
 BILD_URL = re.compile(r"^/api/aufgabenbild/(\d+)$")
 BILD_IN_TEXT = re.compile(r"/api/aufgabenbild/(\d+)")
+BILD_ADRESSE = "/api/aufgabenbild/%d"
+
+
+def _adresse_id(adresse):
+    m = BILD_IN_TEXT.search(adresse or "")
+    return int(m.group(1)) if m else None
 
 VORGABEN = {"toleranz": 1.0, "toleranzart": "relativ", "stellen": 4, "stellenart": "signifikant", "einheit_abzug": 0.1,
             "abzug": 0.3333333, "wertesaetze": 20, "winkel": "grad", "vorsaetze": {"A": ["µ", "m", ""], "V": ["m", "", "k"], "Ω": ["", "k", "M"], "W": ["m", "", "k"]}}
@@ -612,6 +622,54 @@ def _pruefe_anordnung(d, bild_ok=lambda bid: True):
                 **_rueckmeldungen(d, bild_ok))
 
 
+def _bild_id(x, bild_ok, was):
+    try:
+        bid = int(x)
+    except (TypeError, ValueError):
+        raise FragenFehler("Bitte %s einsetzen." % was)
+    if bid <= 0 or not bild_ok(bid):
+        raise FragenFehler("Das Bild für %s gibt es nicht (mehr)." % was)
+    return bid
+
+
+def _pruefe_bildziel(d, bild_ok=lambda bid: True):
+    """Bild beschriften: Hintergrundbild, Ziehelemente (Text oder kleines Bild) und Zielfelder."""
+    bild = _bild_id(d.get("bild"), bild_ok, "das Hintergrundbild")
+    elemente = d.get("elemente")
+    if not isinstance(elemente, list) or not elemente:
+        raise FragenFehler("Bitte mindestens ein Ziehelement anlegen.")
+    if len(elemente) > 40:
+        raise FragenFehler("Höchstens 40 Ziehelemente.")
+    aus = []
+    for nr, x in enumerate(elemente, 1):
+        x = x if isinstance(x, dict) else {}
+        text = " ".join(nur_text(str(x.get("text") or "")).split())[:100]
+        eb = _bild_id(x["bild"], bild_ok, "Element %d" % nr) if x.get("bild") else None
+        if not text and eb is None:
+            raise FragenFehler("Element %d ist leer. Bitte einen Begriff oder ein Bild eintragen oder das Element entfernen." % nr)
+        aus.append({"text": text, "bild": eb, "gruppe": _gruppe(x.get("gruppe")), "unbegrenzt": x.get("unbegrenzt") in (True, 1, "1", "true")})
+    ziele = d.get("ziele")
+    if not isinstance(ziele, list) or not ziele:
+        raise FragenFehler("Bitte mindestens ein Zielfeld ins Bild setzen.")
+    if len(ziele) > 40:
+        raise FragenFehler("Höchstens 40 Zielfelder.")
+    zaus, belegt = [], {}
+    for z in ziele:
+        z = z if isinstance(z, dict) else {}
+        try:
+            i = int(z.get("element"))
+        except (TypeError, ValueError):
+            i = -1
+        if not 0 <= i < len(aus):
+            raise FragenFehler("Ein Zielfeld gehört zu keinem Element.")
+        belegt[i] = belegt.get(i, 0) + 1
+        if belegt[i] > 1 and not aus[i]["unbegrenzt"]:
+            raise FragenFehler("Element %d hat mehrere Zielfelder. Dafür bitte „beliebig oft verwendbar“ anhaken." % (i + 1))
+        zaus.append({"element": i, "x": round(_zahl(z.get("x"), "die Lage", 0, 1), 4), "y": round(_zahl(z.get("y"), "die Lage", 0, 1), 4)})
+    return dict({"bild": bild, "elemente": aus, "ziele": zaus, "mischen": d.get("mischen", True) not in (False, 0, "0", "false")},
+                **_rueckmeldungen(d, bild_ok))
+
+
 def luecken_woerter(text):
     """Woerter der Luecken [[Wort]] im Text, in Reihenfolge."""
     return [_kurztext(m, 200) for m in LUECKE.findall(text or "")]
@@ -901,6 +959,8 @@ def aufgabe_speichern(con, konto, daten, aid=None):
             d = _pruefe_zuordnung(d, bild_ok)
         elif typ == "anordnung":
             d = _pruefe_anordnung(d, bild_ok)
+        elif typ == "bildziel":
+            d = _pruefe_bildziel(d, bild_ok)
         elif typ == "lueckentext":
             try:
                 d = _pruefe_lueckentext(d, teiltext, bild_ok)
@@ -957,7 +1017,9 @@ def _teile_schreiben(con, lid, aid, text, teile, alte_teile=None):
             texte += [x["frage"] for x in t["daten"]["paare"]]
         elif t["typ"] == "anordnung":
             texte += t["daten"]["elemente"]
-        if t["typ"] in ("zuordnung", "lueckentext", "anordnung"):
+        elif t["typ"] == "bildziel":       # Bilder als Adresse, damit sie zur Aufgabe gehoeren (und beim Kopieren mitkommen)
+            texte += [BILD_ADRESSE % t["daten"]["bild"]] + [BILD_ADRESSE % e["bild"] for e in t["daten"]["elemente"] if e.get("bild")]
+        if t["typ"] in ("zuordnung", "lueckentext", "anordnung", "bildziel"):
             texte += [t["daten"][k] for k in RUECKMELDUNGEN if k in t["daten"]]
     neu = iter(_bilder_zuordnen(con, lid, aid, texte))
     con.execute("UPDATE aufgabe SET text = ? WHERE id = ?", (next(neu), aid))
@@ -975,7 +1037,12 @@ def _teile_schreiben(con, lid, aid, text, teile, alte_teile=None):
                 x["frage"] = next(neu)
         elif t["typ"] == "anordnung":
             t["daten"]["elemente"] = [next(neu) for _ in t["daten"]["elemente"]]
-        if t["typ"] in ("zuordnung", "lueckentext", "anordnung"):
+        elif t["typ"] == "bildziel":
+            t["daten"]["bild"] = _adresse_id(next(neu))
+            for e in t["daten"]["elemente"]:
+                if e.get("bild"):
+                    e["bild"] = _adresse_id(next(neu))
+        if t["typ"] in ("zuordnung", "lueckentext", "anordnung", "bildziel"):
             for k in RUECKMELDUNGEN:
                 if k in t["daten"]:
                     t["daten"][k] = next(neu)

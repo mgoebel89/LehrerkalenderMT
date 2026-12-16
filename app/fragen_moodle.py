@@ -153,23 +153,33 @@ class _Leser:
             name = urllib.parse.unquote(m.group(1))
             if name not in dateien:
                 return m.group(0)
-            schluessel = hashlib.sha1(dateien[name].encode()).hexdigest()
-            if schluessel not in self._cache:
-                try:
-                    roh_bild = base64.b64decode(dateien[name])
-                except (ValueError, TypeError):
-                    return m.group(0)
-                if not fragen.bild_masse(roh_bild):
-                    self.bilder["fremd"] += 1
-                    self.hinweis("Dateien, die keine PNG-, JPEG- oder GIF-Bilder sind (z. B. SVG), wurden weggelassen.")
-                    return m.group(0)
-                self.bilder["anzahl"] += 1
-                self.bilder["bytes"] += len(roh_bild)
-                if len(roh_bild) > GROSS:
-                    self.bilder["gross"] += 1
-                self._cache[schluessel] = self.bild(name, roh_bild)
-            return "/api/aufgabenbild/%d" % self._cache[schluessel]
+            x = self.ablegen(name, dateien[name])
+            return "/api/aufgabenbild/%d" % x[0] if x else m.group(0)
         return re.sub(r"@@PLUGINFILE@@/([^\"'\s>?#]+)", ersetzen, text)
+
+    def ablegen(self, name, b64):
+        """Bild aus Moodle ablegen (gleiche Bilder nur einmal) -> (id, (typ, breite, hoehe)) oder None."""
+        schluessel = hashlib.sha1((b64 or "").encode()).hexdigest()
+        if schluessel not in self._cache:
+            try:
+                roh_bild = base64.b64decode(b64 or "")
+            except (ValueError, TypeError):
+                return None
+            masse = fragen.bild_masse(roh_bild)
+            if not masse:
+                self.bilder["fremd"] += 1
+                self.hinweis("Dateien, die keine PNG-, JPEG- oder GIF-Bilder sind (z. B. SVG), wurden weggelassen.")
+                return None
+            self.bilder["anzahl"] += 1
+            self.bilder["bytes"] += len(roh_bild)
+            if len(roh_bild) > GROSS:
+                self.bilder["gross"] += 1
+            self._cache[schluessel] = (self.bild(name, roh_bild), masse)
+        return self._cache[schluessel]
+
+    def datei(self, el):
+        """<file name=… encoding="base64">…</file> -> (id, (typ, breite, hoehe)) oder None."""
+        return None if el is None else self.ablegen(el.get("name", "bild.png"), el.text or "")
 
     def einheiten(self, q, name):
         aus = []
@@ -196,6 +206,9 @@ class _Leser:
         return {"einheiten": einheiten, "anzeige": anzeige if einheiten else "keine",
                 "einheit_abzug": _zahl(q.findtext("unitpenalty"), 0.1), "einheit_bewertung": 2 if bewertung == "2" else 1,
                 "einheit_links": (q.findtext("unitsleft") or "0").strip() == "1"}
+
+    def bildziel(self, q):
+        return _bildziel_lesen(self, q)
 
     def rueckmeldungen(self, q):
         """Kombinierte Rueckmeldungen (richtig / teilweise / falsch) von Zuordnung und Lueckentext, unveraendert fuer den Export."""
@@ -308,6 +321,12 @@ class _Leser:
                                "auswahl": _wahl(q.findtext("selecttype"), {"0": "ALL", "1": "RANDOM", "2": "CONTIGUOUS"}, "ALL"),
                                "anzahl": int(_zahl(q.findtext("selectcount"), 0)),
                                "nummerierung": (q.findtext("numberingstyle") or "none").strip()}, **self.rueckmeldungen(q))
+        elif mt == "ddimageortext":
+            e["typ"] = "bildziel"
+            try:
+                e["daten"] = self.bildziel(q)
+            except FragenFehler:
+                e["typ"], e["daten"] = "roh", {"moodle_typ": mt, "xml": e["xml"]}
         elif mt in ("gapselect", "ddwtos"):
             e["typ"] = "lueckentext"
             wahl = [(_text(x, "text"), int(_zahl(x.findtext("group"), 1)), x.find("infinite") is not None)
@@ -335,6 +354,32 @@ class _Leser:
             self.hinweis("Fragetypen ohne eigene Bearbeitung (%s) werden unverändert übernommen und so auch wieder exportiert."
                          % MOODLE_TYPEN.get(mt, mt))
         return e
+
+
+def _bildziel_lesen(leser, q):
+    """Drag and Drop auf Bild: Hintergrund, Elemente (<drag>) und Zielfelder (<drop>, Pixel -> Anteil am Bild)."""
+    hinten = leser.datei(q.find("file"))
+    if not hinten:
+        raise FragenFehler("Hintergrundbild")
+    bid, (_, breite, hoehe) = hinten
+    if not breite or not hoehe:
+        raise FragenFehler("Hintergrundbild")
+    nummer, elemente = {}, []
+    for x in sorted(q.findall("drag"), key=lambda x: _zahl(x.findtext("no"), 0)):
+        nummer[int(_zahl(x.findtext("no"), 0))] = len(elemente)
+        bild = leser.datei(x.find("file"))
+        elemente.append({"text": fragen.nur_text(x.findtext("text") or ""), "bild": bild[0] if bild else None,
+                         "gruppe": int(_zahl(x.findtext("draggroup"), 1)), "unbegrenzt": x.find("infinite") is not None})
+    ziele = []
+    for z in q.findall("drop"):
+        wahl = int(_zahl(z.findtext("choice"), 0))
+        if wahl not in nummer:
+            raise FragenFehler("Zielfeld ohne Element")
+        ziele.append({"element": nummer[wahl], "x": min(1.0, max(0.0, _zahl(z.findtext("xleft"), 0) / breite)),
+                      "y": min(1.0, max(0.0, _zahl(z.findtext("ytop"), 0) / hoehe))})
+    mischen = q.find("shuffleanswers")      # Moodle schreibt <shuffleanswers/> nur, wenn gemischt wird
+    return dict({"bild": bid, "elemente": elemente, "ziele": ziele, "mischen": mischen is not None and _wahr(mischen.text, True)},
+                **leser.rueckmeldungen(q))
 
 
 def _lesen(wurzel, bild):
@@ -702,6 +747,8 @@ def _teil_aus_moodle(e):
                     raise FragenFehler("Lücken")
         elif e["typ"] == "anordnung":
             teil["daten"] = fragen._pruefe_anordnung(teil["daten"])
+        elif e["typ"] == "bildziel":
+            teil["daten"] = fragen._pruefe_bildziel(teil["daten"])
         elif e["typ"] == "berechnet":
             teil["daten"] = fragen._pruefe_berechnet(teil["daten"])
             for a in teil["daten"]["antworten"]:
@@ -775,6 +822,33 @@ class _Schreiber:
             return "@@PLUGINFILE@@/" + urllib.parse.quote(namen[bid])
         text = fragen.BILD_IN_TEXT.sub(ersetzen, text or "")
         return _cdata(text), "".join(dateien)
+
+    def bilddatei(self, bid):
+        """Bild der Sammlung als <file>-Element -> (xml, breite, hoehe); ("", 0, 0), wenn es fehlt."""
+        z = self.con.execute("SELECT name, daten FROM aufgabe_bild WHERE id = ?", (bid,)).fetchone()
+        if z is None:
+            return "", 0, 0
+        daten, name = z["daten"], z["name"]
+        if self.verkleinern:
+            daten, name = verkleinert(daten, name)
+        _, breite, hoehe = fragen.bild_masse(daten) or ("", 0, 0)
+        return ('<file name="%s" path="/" encoding="base64">%s</file>' % (html.escape(name, quote=True), base64.b64encode(daten).decode()),
+                breite, hoehe)
+
+    def bildziel(self, d):
+        """Drag and Drop auf Bild: Lage der Zielfelder in Pixeln des ausgegebenen Hintergrundbilds."""
+        z = ["<shuffleanswers/>"] if d.get("mischen", True) else []
+        z += self.rueckmeldungen(d)
+        datei, breite, hoehe = self.bilddatei(d["bild"])
+        z.append(datei)
+        for nr, e in enumerate(d["elemente"], 1):
+            bild = self.bilddatei(e["bild"])[0] if e.get("bild") else ""
+            z.append("<drag><no>%d</no><text>%s</text><draggroup>%d</draggroup>%s%s</drag>"
+                     % (nr, _esc(e["text"] or ("Bild %d" % nr)), e["gruppe"], "<infinite/>" if e.get("unbegrenzt") else "", bild))
+        for nr, ziel in enumerate(d["ziele"], 1):
+            z.append("<drop><text></text><no>%d</no><choice>%d</choice><xleft>%d</xleft><ytop>%d</ytop></drop>"
+                     % (nr, ziel["element"] + 1, round(ziel["x"] * breite), round(ziel["y"] * hoehe)))
+        return z
 
     def kategorie(self, segmente):
         pfad = "$course$/top/" + "/".join(s.replace("/", "//") for s in segmente)
@@ -904,7 +978,7 @@ class _Schreiber:
             self.zeilen.append(_roh_umbenennen(d["xml"], name, t["punkte"], self.schlagwort))
             return
         typ = {"multichoice": "multichoice", "numerisch": "numerical", "freitext": "essay", "wahrfalsch": "truefalse", "zuordnung": "match",
-               "anordnung": "ordering",
+               "anordnung": "ordering", "bildziel": "ddimageortext",
                "lueckentext": "ddwtos" if d.get("darstellung") == "ziehen" else "gapselect"}.get(t["typ"]) or d.get("moodle_typ", "calculated")
         if t["typ"] == "lueckentext":
             text, wahl = luecken_nummern(text, d)
@@ -964,6 +1038,8 @@ class _Schreiber:
             z += self.berechnet_mc(d, text, rechnung)
         elif t["typ"] == "berechnet" and "zeilen" in d:
             z += self.berechnet(d, text, rechnung, ersatz)
+        elif t["typ"] == "bildziel":
+            z += self.bildziel(d)
         elif t["typ"] == "anordnung":
             z += ["<layouttype>%s</layouttype>" % d["layout"], "<selecttype>%s</selecttype>" % d["auswahl"],
                   "<selectcount>%d</selectcount>" % d["anzahl"], "<gradingtype>%s</gradingtype>" % d["bewertung"],
@@ -1045,7 +1121,7 @@ def umwandeln(con, konto, teil_id):
         raise FragenFehler("Die gespeicherte Moodle-Frage lässt sich nicht lesen.")
     leser = _Leser(lambda name, roh: fragen.bild_speichern(con, konto["id"], roh, name))
     e = leser.frage(q)
-    if e["typ"] not in ("wahrfalsch", "zuordnung", "lueckentext", "anordnung"):
+    if e["typ"] not in ("wahrfalsch", "zuordnung", "lueckentext", "anordnung", "bildziel"):
         raise FragenFehler("Fragen der Art „%s“ lassen sich noch nicht umwandeln." % MOODLE_TYPEN.get(q.get("type"), q.get("type")))
     teil, roh = _teil_aus_moodle(e)
     if roh:

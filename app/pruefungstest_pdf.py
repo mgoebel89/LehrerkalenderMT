@@ -835,6 +835,97 @@ def _anordnung(st, wandler, t, reihe, breite):
                                   st["leise"]), Spacer(1, 1 * mm), tab]
 
 
+class BildZiele(Flowable):
+    """Bild beschriften: Hintergrundbild mit 8-mm-Kaestchen an der linken oberen Ecke jedes Zielfelds, weiss hinterlegt.
+    kaesten = [(x, y, zeichen, begriff)] mit x/y als Anteil am Bild; zeichen/begriff nur auf dem Loesungsblatt."""
+    KASTEN = 8 * mm
+
+    def __init__(self, daten, bp, hp, kaesten, breite):
+        super().__init__()
+        self.daten, self.kaesten = daten, kaesten
+        self.w = min(breite, bp * 0.75, 170 * mm)
+        self.h = self.w * hp / bp
+        if self.h > 150 * mm:
+            self.h = 150 * mm
+            self.w = self.h * bp / hp
+
+    def wrap(self, verf_breite, verf_hoehe):
+        return self.w, self.h + 2 * mm
+
+    def draw(self):
+        c, k = self.canv, self.KASTEN
+        y0 = 2 * mm
+        c.drawImage(ImageReader(io.BytesIO(self.daten)), 0, y0, self.w, self.h, mask="auto")
+        c.setStrokeColor(HELL)
+        c.setLineWidth(0.4)
+        c.rect(0, y0, self.w, self.h)
+        s = schriften()
+        for x, y, zeichen, begriff in self.kaesten:
+            kx = min(max(0, x * self.w), self.w - k)
+            ky = y0 + self.h - min(max(0, y * self.h), self.h - k) - k
+            c.setFillColor(colors.white)
+            c.setStrokeColor(LINIE)
+            c.setLineWidth(0.9)
+            c.rect(kx, ky, k, k, fill=1, stroke=1)
+            if zeichen:
+                c.setFillColor(BLAU)
+                c.setFont(s["fett"], 11)
+                c.drawCentredString(kx + k / 2, ky + k / 2 - 3.8, zeichen)
+            if begriff:
+                c.setFont(s["fett"], 8.5)
+                tw = c.stringWidth(begriff, s["fett"], 8.5)
+                bx = kx + k + 1.2 * mm if kx + k + 1.5 * mm + tw <= self.w else max(0, kx - 1.2 * mm - tw)
+                c.setFillColor(colors.Color(1, 1, 1, alpha=0.85))
+                c.rect(bx - 0.6 * mm, ky + k / 2 - 2.2 * mm, tw + 1.2 * mm, 4.4 * mm, fill=1, stroke=0)
+                c.setFillColor(BLAU)
+                c.drawString(bx, ky + k / 2 - 3, begriff)
+
+
+def bildziel_fluss(st, wandler, t, reihe, breite, loesung=None):
+    """Bild beschriften auf Papier: Bild mit Kaestchen, darunter die Begriffe a), b), … (gemischt, Bilder klein)."""
+    d = t["daten"]
+    z = wandler.bild(d.get("bild")) if d.get("bild") else None
+    if not z or not z[1] or not z[2]:
+        return [_p("(Bild fehlt)", st["leise"])]
+    if loesung is not None:
+        return [Spacer(1, 1 * mm), BildZiele(z[0], z[1], z[2], loesung, breite)]
+    fluss = [Spacer(1, 1 * mm), _p("Tragen Sie den Buchstaben des passenden Begriffs in das Kästchen ein.", st["leise"]), Spacer(1, 1 * mm),
+             BildZiele(z[0], z[1], z[2], [(x["x"], x["y"], "", "") for x in d.get("ziele", [])], breite), Spacer(1, 2 * mm)]
+    elemente = d.get("elemente", [])
+    reihe = reihe if reihe is not None else list(range(len(elemente)))
+    spalten = 3
+    sb = breite / spalten
+    zellen = []
+    for pos, i in enumerate(reihe):
+        e = elemente[i]
+        inhalt = None
+        if e.get("bild"):
+            b = wandler.bild(e["bild"])
+            if b and b[1] and b[2]:
+                h = min(12 * mm, b[2] * 0.75)
+                w = h * b[1] / b[2]
+                if w > sb - 10 * mm:
+                    w = sb - 10 * mm
+                    h = w * b[2] / b[1]
+                try:
+                    inhalt = Image(io.BytesIO(b[0]), width=w, height=h)
+                    inhalt.hAlign = "LEFT"
+                except Exception:
+                    inhalt = None
+        if inhalt is None:
+            inhalt = _p(mit_latex(esc(e.get("text") or "(Bild)")), st["zelle"])
+        zellen.append(Table([[_p("<b>%s)</b>" % pruefungstest.wahl_zeichen(pos), st["zelle"]), inhalt]], colWidths=[7 * mm, sb - 9 * mm],
+                            style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                                   ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+    zeilen = [zellen[i:i + spalten] + [""] * (spalten - len(zellen[i:i + spalten])) for i in range(0, len(zellen), spalten)]
+    if zeilen:
+        tab = Table(zeilen, colWidths=[sb] * spalten)
+        tab.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.7, LINIE), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                                 ("LEFTPADDING", (0, 0), (-1, -1), 4), ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+        fluss.append(tab)
+    return fluss
+
+
 def _luecken_text(t, wahl):
     """Text eines Lueckentexts fuer Papier: Ziehen -> nummerierte Luecken (1) ______; Auswahl -> ( Stern / Dreieck / Reihe )."""
     d = t["daten"]
@@ -880,6 +971,8 @@ def _teil_inhalt(st, wandler, t, breite, antwort, reihe, lauf=None):
         teile = wandler(t["text"], breite) or []
     if t["typ"] == "multichoice" or (t["typ"] == "berechnet" and "auswahl" in t["daten"]):
         teile += _mc(st, wandler, t, reihe or list(range(len(t["daten"].get("antworten", [])))), breite)
+    elif t["typ"] == "bildziel":
+        teile += bildziel_fluss(st, wandler, t, reihe, breite)
     elif t["typ"] == "anordnung":
         teile += _anordnung(st, wandler, t, reihe if reihe is not None else pruefungstest.reihe(0, t, {"mischen": False}, 0), breite)
     elif t["typ"] == "zuordnung":
@@ -1016,6 +1109,8 @@ def loesung_blatt(con, st, bild, blatt, p, druck, aufgaben, eintraege, kd, keys)
                 inhalt = [_p(formel_markup(z) if t["typ"] == "berechnet" else mit_latex(esc(z)), st["zelle"]) for z in l["zeilen"]]
                 if l["html"]:
                     inhalt += wandler(l["html"], spalten[1] - 8, st["zelle"])
+                if l.get("bild"):
+                    inhalt += bildziel_fluss(st, wandler, t, None, spalten[1] - 8, l["bild"][1])
                 if l["hinweis"]:
                     inhalt.append(_p("<b>%s</b>" % esc(l["hinweis"]), st["zelle"]))
                 if not inhalt:
@@ -1044,10 +1139,10 @@ def liste_blatt(st, blaetter, p, druck, aufgaben, eintraege):
             continue
         a = aufgaben[e["aufgabe_id"]]
         for j, t in enumerate(a["teile"], 1):
-            if t["typ"] in ("berechnet", "numerisch", "multichoice", "zuordnung", "anordnung"):
+            if t["typ"] in ("berechnet", "numerisch", "multichoice", "zuordnung", "anordnung", "bildziel"):
                 spalten.append((a, t, "%d%s" % (grund[i], buchstabe(j) if len(a["teile"]) > 1 else ""), e.get("werte")))
     if not spalten:
-        return [_p("Der Test hat keine Aufgaben mit Ergebnissen (berechnet, numerisch, Multiple Choice, Zuordnung oder Anordnung).", st["p"])]
+        return [_p("Der Test hat keine Aufgaben mit Ergebnissen (berechnet, numerisch, Multiple Choice, Zuordnung, Anordnung oder Bild beschriften).", st["p"])]
     klein = ParagraphStyle("lz", parent=st["zelle"], fontSize=8.5, leading=10.5)
     fett = ParagraphStyle("lzb", parent=klein, fontName=schriften()["fett"])
     fluss = [_p("Lösungsliste je Person", st["titel"]),

@@ -571,6 +571,15 @@ def reihe(pid, t, druck, v):
             if liste != list(range(n)) or n < 2:
                 break
         return liste
+    if t["typ"] == "bildziel":       # Begriffsliste unter dem Bild: Indizes der Elemente
+        liste = list(range(len(t["daten"].get("elemente", []))))
+        if t["daten"].get("mischen", True) and len(liste) > 1:
+            z = _zufall(pid, "wahl", v if druck["mischen"] else 0, t["id"])
+            for _ in range(5):
+                z.shuffle(liste)
+                if liste != list(range(len(liste))):
+                    break
+        return liste
     if t["typ"] not in ("zuordnung", "lueckentext"):
         return None
     liste = wahl_liste(t)
@@ -582,6 +591,15 @@ def reihe(pid, t, druck, v):
             if liste != vorher:
                 break
     return liste
+
+
+def ziele_sortiert(d):
+    """Zielfelder von oben nach unten (bei gleicher Hoehe von links): so zaehlen Loesungsblatt und Loesungsliste."""
+    return sorted(d.get("ziele", []), key=lambda z: (round(z["y"], 2), z["x"]))
+
+
+def element_name(e, nr=None):
+    return e.get("text") or ("Bild %d" % nr if nr else "Bild")
 
 
 def wahl_zeichen(i):
@@ -698,6 +716,19 @@ def loesung(a, t, env, fehler, baeume, texte, reihe=None):
             frage = fragen.nur_text(_einsetzen(x["frage"], texte)) or "(Bild)"
             aus["zeilen"].append("%d. %s → %s) %s" % (i, frage if len(frage) <= 60 else frage[:58] + " …", z, x["antwort"]))
         aus["kurz"] = " ".join(kurz)
+    elif t["typ"] == "bildziel":
+        elemente = d.get("elemente", [])
+        liste = reihe if reihe is not None else list(range(len(elemente)))
+        kurz, kaesten = [], []
+        for nr, z in enumerate(ziele_sortiert(d), 1):
+            zeichen = wahl_zeichen(liste.index(z["element"])) if z["element"] in liste else "?"
+            name = element_name(elemente[z["element"]], z["element"] + 1)
+            kurz.append("%d%s" % (nr, zeichen))
+            aus["zeilen"].append("%d. %s) %s" % (nr, zeichen, name))
+            kaesten.append((z["x"], z["y"], zeichen, name))
+        aus["kurz"] = " ".join(kurz)
+        aus["hinweis"] = "Kästchen von oben nach unten gezählt"
+        aus["bild"] = (d.get("bild"), kaesten)
     elif t["typ"] == "anordnung":
         elemente = d.get("elemente", [])
         reihe = reihe if reihe is not None else list(range(len(elemente)))
