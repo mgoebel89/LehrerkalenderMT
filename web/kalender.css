@@ -268,7 +268,8 @@ svg.spiegel .achse { font: 700 11px var(--mono); fill: var(--leise); }
 svg.spiegel .wert { font: 700 11px var(--mono); fill: var(--text); }
 .anteil { height: 10px; background: var(--knopf); border-radius: 5px; overflow: hidden; }
 .anteil span { display: block; height: 100%; background: var(--blau-mittel); }
-.vorlage-karte { text-align: left; font: inherit; align-content: start; }
+.vorlage-karte { text-align: left; font: inherit; align-content: start; justify-content: stretch; white-space: normal; overflow-wrap: anywhere; }
+.vorlage-karte h3 { min-width: 0; }   /* Knopf-Grundstil (nowrap, zentriert) liess lange Bereichsnamen aus der Kachel laufen */
 .bereich-ed { border: 1px solid var(--linie-stark); border-radius: 10px 4px 4px 4px; padding: 10px; display: grid; gap: 8px; }
 .kriterium-ed { display: grid; gap: 4px; padding-left: 12px; border-left: 3px solid var(--blau-hell); }
 .kriterium-ed .zeile > input:first-child { flex: 1 1 0; min-width: 8em; }
