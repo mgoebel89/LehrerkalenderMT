@@ -399,6 +399,79 @@ class Kopie(Basis):
                 pruefungen.kopieren(self.con, self.k, 9999, daten)
 
 
+class Stufe4a(Basis):
+    """Wahr/Falsch, Zuordnung und Lueckentext auf Papier (0.43.0)."""
+    def setUp(self):
+        super().setUp()
+        with db.transaktion(self.con):
+            self.wf = fragen.aufgabe_speichern(self.con, self.k, {"kategorie_id": self.kat, "name": "Aussagen", "teile": [
+                {"typ": "wahrfalsch", "text": "<p>Ein Öffner ist in Ruhe geschlossen.</p>", "punkte": 1, "daten": {"richtig": True}},
+                {"typ": "wahrfalsch", "text": "<p>Ein Motorschutzschalter schützt vor Überspannung.</p>", "punkte": 1, "daten": {"richtig": False}}]})
+            self.wf2 = fragen.aufgabe_speichern(self.con, self.k, {"kategorie_id": self.kat, "name": "Noch eine", "teile": [
+                {"typ": "wahrfalsch", "text": "<p>Ein Schließer ist in Ruhe offen.</p>", "punkte": 1, "daten": {"richtig": True}}]})
+            self.zo = fragen.aufgabe_speichern(self.con, self.k, {"kategorie_id": self.kat, "name": "Kennbuchstaben", "teile": [
+                {"typ": "zuordnung", "text": "<p>Ordnen Sie zu.</p>", "punkte": 4, "daten": {"paare": [
+                    {"frage": "Q", "antwort": "Schalten"}, {"frage": "K", "antwort": "Verarbeiten"}, {"frage": "B", "antwort": "Erfassen"},
+                    {"frage": "M", "antwort": "Antreiben"}], "ablenker": ["Speichern von Energie"]}}]})
+            self.lz = fragen.aufgabe_speichern(self.con, self.k, {"kategorie_id": self.kat, "name": "Anlauf", "teile": [
+                {"typ": "lueckentext", "text": "<p>Erst [[Stern]], dann [[Dreieck]]; Strom [[ein Drittel]].</p>", "punkte": 3,
+                 "daten": {"darstellung": "ziehen", "gruppen": [1, 1, 2], "ablenker": [{"wort": "Reihe", "gruppe": 1}]}},
+                {"typ": "lueckentext", "text": "<p>Im Anlauf: [[Stern]]</p>", "punkte": 1,
+                 "daten": {"darstellung": "auswahl", "ablenker": [{"wort": "Dreieck", "gruppe": 1}, {"wort": "Reihe", "gruppe": 1}]}}]})
+
+    def text(self, pdf):
+        from pypdf import PdfReader
+        return "\n".join(s.extract_text() for s in PdfReader(io.BytesIO(pdf)).pages)
+
+    def test_papier(self):
+        self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": x} for x in (self.wf, self.wf2, self.zo, self.lz)],
+                       druck={"varianten": 2, "mischen": True, "deckblatt": False})
+        t = pruefungstest.holen(self.con, self.k, self.pid)
+        self.assertEqual(t["summe"], 11)
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "test", "A")
+        a = self.text(pdf)
+        self.assertEqual(a.count("Aussage"), 1)            # drei Aussagen hintereinander: ein Spaltenkopf
+        if pruefungstest_pdf.schriften()["kasten"] == "☐":   # ohne DejaVu (lokal unter Windows) steht dort [  ]
+            self.assertEqual(a.count("☐"), 6)
+        self.assertIn("Tragen Sie den passenden Buchstaben", a)
+        self.assertIn("e)", a)                              # vier Antworten + Ablenker rechts
+        self.assertIn("(1)", a)
+        self.assertNotIn("[[", a)
+        self.assertGreater(a.index("Wörter für die Lücken"), a.index("Strom"))   # Wortliste unter dem Text
+        self.assertRegex(a, r"\(\s*(Stern|Dreieck|Reihe)\s*/\s*(Stern|Dreieck|Reihe)\s*/\s*(Stern|Dreieck|Reihe)\s*\)")
+        # Reihenfolge rechts: gemischt, je Gruppe fest; Loesung passt dazu
+        zo = fragen.aufgabe_holen(self.con, self.k, self.zo)["teile"][0]
+        druck = pruefungstest.holen(self.con, self.k, self.pid)["druck"]
+        ra, rb = (pruefungstest.reihe(self.pid, zo, druck, v) for v in (0, 1))
+        self.assertEqual(sorted(ra), sorted(["Schalten", "Verarbeiten", "Erfassen", "Antreiben", "Speichern von Energie"]))
+        self.assertNotEqual(ra, ["Schalten", "Verarbeiten", "Erfassen", "Antreiben", "Speichern von Energie"])
+        self.assertEqual(ra, pruefungstest.reihe(self.pid, zo, druck, 0))
+        self.assertNotEqual(ra, rb)
+        for x in ("Schalten", "Antreiben"):
+            self.assertRegex(a, r"%s\)\s*%s" % (pruefungstest.wahl_zeichen(ra.index(x)), x))
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "loesung", "A")
+        l = self.text(pdf)
+        self.assertIn("Die Aussage ist wahr.", l)
+        self.assertIn("Die Aussage ist falsch.", l)
+        self.assertIn("1. Q → %s) Schalten" % pruefungstest.wahl_zeichen(ra.index("Schalten")), l)
+        self.assertRegex(l, r"\(1\) Stern")
+        # Loesungsliste: Zuordnung mit den Buchstaben der Gruppe
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "liste")
+        kurz = " ".join("%d%s" % (i, pruefungstest.wahl_zeichen(ra.index(x))) for i, x in
+                        enumerate(["Schalten", "Verarbeiten", "Erfassen", "Antreiben"], 1))
+        self.assertIn(kurz, self.text(pdf))
+
+    def test_ohne_mischen(self):
+        with db.transaktion(self.con):
+            a = fragen.aufgabe_holen(self.con, self.k, self.zo)
+            a["teile"][0]["daten"]["mischen"] = False
+            fragen.aufgabe_speichern(self.con, self.k, a, self.zo)
+        self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": self.zo}], druck={"varianten": 2, "mischen": True})
+        zo = fragen.aufgabe_holen(self.con, self.k, self.zo)["teile"][0]
+        druck = pruefungstest.holen(self.con, self.k, self.pid)["druck"]
+        self.assertEqual(pruefungstest.reihe(self.pid, zo, druck, 1), ["Schalten", "Verarbeiten", "Erfassen", "Antreiben", "Speichern von Energie"])
+
+
 class Latex(unittest.TestCase):
     def test_latex(self):
         self.assertEqual(pruefungstest_pdf.latex(r"R_1 = \frac{U}{I}"), "R<sub>1</sub> = U/I")

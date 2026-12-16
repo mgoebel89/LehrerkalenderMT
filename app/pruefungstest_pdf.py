@@ -780,15 +780,99 @@ def _mc(st, wandler, t, reihe, breite):
     return aus
 
 
-def _teil_inhalt(st, wandler, t, breite, antwort, reihe):
-    teile = wandler(t["text"], breite) or []
+WF = 14 * mm      # Spaltenbreite wahr / falsch
+
+
+def _wf(st, wandler, t, breite, kopf):
+    """Wahr/Falsch: Aussage | ☐ wahr | ☐ falsch. Folgen mehrere Aussagen aufeinander, hat nur die erste den Spaltenkopf:
+    untereinander wirken sie wie eine Tabelle, die Punkte bleiben je Aussage."""
+    s = schriften()
+    kasten = _p('<font name="%s">%s</font>' % (s["symbol"], s["kasten"]), st["mitte"])
+    zeilen = [[_p("Aussage", st["leise"]), _p("wahr", st["kopf"]), _p("falsch", st["kopf"])]] if kopf else []
+    zeilen.append([wandler(t["text"], breite - 2 * WF - 2, st["zelle"]) or [_p("", st["zelle"])], kasten, kasten])
+    tab = Table(zeilen, colWidths=[breite - 2 * WF, WF, WF])
+    stil = [("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]
+    if kopf:
+        stil.append(("LINEBELOW", (0, 0), (-1, 0), 0.4, HELL))
+    tab.setStyle(TableStyle(stil))
+    return [tab]
+
+
+def _zuordnung(st, wandler, t, rechts, breite):
+    """Zuordnung: links die Fragen mit Kaestchen fuer den Buchstaben, rechts die Antworten a), b), … (gemischt)."""
+    d = t["daten"]
+    paare = d.get("paare", [])
+    lb = breite * 0.58
+    sp = [7 * mm, lb - 7 * mm - 9 * mm - 5 * mm, 9 * mm, 5 * mm, 7 * mm, breite - lb - 7 * mm]
+    zeilen, stil = [], [("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]
+    for i in range(max(len(paare), len(rechts))):
+        z = ["", "", "", ""]
+        if i < len(paare):
+            kasten = Table([[""]], colWidths=[8 * mm], rowHeights=[6.5 * mm])
+            kasten.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.7, LINIE)]))
+            z = [_p("%d." % (i + 1), st["zelle"]), wandler(paare[i]["frage"], sp[1] - 4, st["zelle"]) or [_p("", st["zelle"])], kasten, ""]
+        z += [_p("%s)" % pruefungstest.wahl_zeichen(i), st["zelle"]), _p(mit_latex(esc(rechts[i])), st["zelle"])] if i < len(rechts) else ["", ""]
+        zeilen.append(z)
+    tab = Table(zeilen, colWidths=sp)
+    tab.setStyle(TableStyle(stil))
+    return [Spacer(1, 1 * mm), _p("Tragen Sie den passenden Buchstaben in das Kästchen ein.", st["leise"]), Spacer(1, 1 * mm), tab]
+
+
+def _luecken_text(t, wahl):
+    """Text eines Lueckentexts fuer Papier: Ziehen -> nummerierte Luecken (1) ______; Auswahl -> ( Stern / Dreieck / Reihe )."""
+    d = t["daten"]
+    gruppen = d.get("gruppen") or []
+    zaehler = iter(range(10 ** 6))
+
+    def ersetzen(m):
+        i = next(zaehler)
+        if d.get("darstellung") == "ziehen":
+            return "<b>(%d)</b>&nbsp;%s" % (i + 1, "_" * 16)
+        g = gruppen[i] if i < len(gruppen) else 1
+        return "<b>(</b>&nbsp;%s&nbsp;<b>)</b>" % "&nbsp;/ ".join(html.escape(w, quote=False) for w, x in wahl if x == g)
+    return fragen.LUECKE.sub(ersetzen, t["text"] or "")
+
+
+def _wortkasten(st, t, wahl, breite):
+    """Woerter zum Einsetzen (Ziehen) unter dem Text, umrahmt."""
+    woerter = []
+    for w, _ in wahl:
+        if w not in woerter:
+            woerter.append(w)
+    zeile = "&nbsp;&nbsp;&nbsp;·&nbsp;&nbsp;&nbsp; ".join(mit_latex(esc(w)) for w in woerter)
+    innen = [_p("Wörter für die Lücken" + (" (auch mehrfach verwendbar)" if t["daten"].get("unbegrenzt") else "") + ":", st["leise"]),
+             _p(zeile, st["zelle"])]
+    tab = Table([[innen]], colWidths=[breite])
+    tab.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.7, LINIE), ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                             ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+    return [Spacer(1, 2 * mm), tab]
+
+
+def _teil_inhalt(st, wandler, t, breite, antwort, reihe, lauf=None):
+    lauf = {} if lauf is None else lauf
+    if t["typ"] == "wahrfalsch":
+        teile = _wf(st, wandler, t, breite, not lauf.get("wf"))
+    elif t["typ"] == "lueckentext":
+        wahl = reihe if reihe is not None else pruefungstest.wahl_liste(t)
+        teile = wandler(_luecken_text(t, wahl), breite) or []
+        if t["daten"].get("darstellung") == "ziehen":
+            teile += _wortkasten(st, t, wahl, breite)
+        else:
+            teile.append(_p("Unterstreichen Sie in jeder Klammer das richtige Wort.", st["leise"]))
+    else:
+        teile = wandler(t["text"], breite) or []
     if t["typ"] == "multichoice":
         teile += _mc(st, wandler, t, reihe or list(range(len(t["daten"].get("antworten", [])))), breite)
+    elif t["typ"] == "zuordnung":
+        teile += _zuordnung(st, wandler, t, reihe if reihe is not None else pruefungstest.wahl_liste(t), breite)
+    lauf["wf"] = t["typ"] == "wahrfalsch"
     teile += antwortplatz(antwort)
     return _zerlegen(teile) or [_p("", st["zelle"])]
 
 
-def aufgabe_tabelle(st, wandler, a, nr, breite, antworten, druck, reihen):
+def aufgabe_tabelle(st, wandler, a, nr, breite, antworten, druck, reihen, lauf=None):
     """Zeilen einer Aufgabe in der Thema-Tabelle (Nr | Aufgabe | Punkte soll | Punkte ist), ohne Spaltenkopf. Jeder Block
     (Absatz, Bild, Antwortzeile …) ist eine eigene Tabellenzeile ohne Linie dazwischen: so laesst sich eine Aufgabe, die
     hoeher als eine Seite ist, notfalls doch teilen (siehe ThemaTabelle)."""
@@ -812,16 +896,18 @@ def aufgabe_tabelle(st, wandler, a, nr, breite, antworten, druck, reihen):
         befehle.append(("TOPPADDING", (0, erste), (-1, erste), 4))
         befehle.append(("BOTTOMPADDING", (0, len(daten) - 1), (-1, len(daten) - 1), 3))
 
+    lauf = {} if lauf is None else lauf     # lauf["wf"]: die Zeile davor war eine Wahr/Falsch-Aussage (dann ohne Spaltenkopf)
     if a["text"] or not a["teile"]:
         bloecke(_zerlegen(wandler(a["text"], inhalt + BU - 8)) or [_p("", st["zelle"])], "", "", True)
+        lauf["wf"] = False
     mehr = len(a["teile"]) > 1
     for j, t in enumerate(a["teile"], 1):
         antwort = antworten.get(str(t["id"])) or druck["antwort"]
         punkte = _p("%s P." % pruefungstest._fmt(t["punkte"]), st["zelle"]) if t["punkte"] else ""
         if mehr:
-            bloecke(_teil_inhalt(st, wandler, t, inhalt - 8, antwort, reihen.get(t["id"])), _p(buchstabe(j) + ")", st["zelle"]), punkte, False)
+            bloecke(_teil_inhalt(st, wandler, t, inhalt - 8, antwort, reihen.get(t["id"]), lauf), _p(buchstabe(j) + ")", st["zelle"]), punkte, False)
         else:
-            bloecke(_teil_inhalt(st, wandler, t, inhalt + BU - 8, antwort, reihen.get(t["id"])), "", punkte, True)
+            bloecke(_teil_inhalt(st, wandler, t, inhalt + BU - 8, antwort, reihen.get(t["id"]), lauf), "", punkte, True)
     tab = Table(daten, colWidths=spalten, splitInRow=1)
     tab.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, LINIE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
                              ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
@@ -863,7 +949,7 @@ def test_blatt(con, st, bild, blatt, p, druck, aufgaben, eintraege, kd):
                 fluss.append(PageBreak())
             text = g["thema"].get("text", "")
             kopf, kopf_weiter = thema_kopf(st, Wandler(st, bild), text, breite), thema_weiter(st, text, breite)
-        zeilen = []
+        zeilen, lauf = [], {}
         for i in g["eintraege"]:
             e = eintraege[i]
             a = aufgaben[e["aufgabe_id"]]
@@ -871,9 +957,9 @@ def test_blatt(con, st, bild, blatt, p, druck, aufgaben, eintraege, kd):
             a = pruefungstest.mit_ersatz(a, werte)
             if a["teile"]:
                 nr += 1
-            reihen = {t["id"]: pruefungstest._antworten(p["id"], t, druck, blatt["v"]) for t in a["teile"] if t["typ"] == "multichoice"}
+            reihen = {t["id"]: pruefungstest.reihe(p["id"], t, druck, blatt["v"]) for t in a["teile"]}
             zeilen.append(aufgabe_tabelle(st, Wandler(st, bild, texte), a, nr if a["teile"] else None, breite, e.get("antwort") or {},
-                                          druck, reihen))
+                                          druck, reihen, lauf))
         fluss += [ThemaTabelle(kopf, kopf_weiter, spaltenkopf(st, breite), zeilen, seite_h), Spacer(1, 5 * mm)]
     return fluss
 
@@ -909,8 +995,7 @@ def loesung_blatt(con, st, bild, blatt, p, druck, aufgaben, eintraege, kd, keys)
                      [_p(x, st["kopf"]) for x in ("Nr", "Lösung", "Punkte", "Bewertung")]]
             mehr = len(a["teile"]) > 1
             for j, t in enumerate(a["teile"], 1):
-                reihe = pruefungstest._antworten(p["id"], t, druck, blatt["v"]) if t["typ"] == "multichoice" else None
-                l = pruefungstest.loesung(a, t, env, fehler, baeume, texte, reihe)
+                l = pruefungstest.loesung(a, t, env, fehler, baeume, texte, pruefungstest.reihe(p["id"], t, druck, blatt["v"]))
                 inhalt = [_p(formel_markup(z) if t["typ"] == "berechnet" else mit_latex(esc(z)), st["zelle"]) for z in l["zeilen"]]
                 if l["html"]:
                     inhalt += wandler(l["html"], spalten[1] - 8, st["zelle"])
@@ -942,10 +1027,10 @@ def liste_blatt(st, blaetter, p, druck, aufgaben, eintraege):
             continue
         a = aufgaben[e["aufgabe_id"]]
         for j, t in enumerate(a["teile"], 1):
-            if t["typ"] in ("berechnet", "numerisch", "multichoice"):
+            if t["typ"] in ("berechnet", "numerisch", "multichoice", "zuordnung"):
                 spalten.append((a, t, "%d%s" % (grund[i], buchstabe(j) if len(a["teile"]) > 1 else ""), e.get("werte")))
     if not spalten:
-        return [_p("Der Test hat keine Aufgaben mit Ergebnissen (berechnet, numerisch oder Multiple Choice).", st["p"])]
+        return [_p("Der Test hat keine Aufgaben mit Ergebnissen (berechnet, numerisch, Multiple Choice oder Zuordnung).", st["p"])]
     klein = ParagraphStyle("lz", parent=st["zelle"], fontSize=8.5, leading=10.5)
     fett = ParagraphStyle("lzb", parent=klein, fontName=schriften()["fett"])
     fluss = [_p("Lösungsliste je Person", st["titel"]),
@@ -961,8 +1046,7 @@ def liste_blatt(st, blaetter, p, druck, aufgaben, eintraege):
                 satz = _satz(druck, a, blatt)
                 werte, texte = pruefungstest._werte(a, satz, eigene)
                 env, fehler, baeume = pruefungstest._rechnen(a, werte)
-                reihe = pruefungstest._antworten(p["id"], t, druck, blatt["v"]) if t["typ"] == "multichoice" else None
-                l = pruefungstest.loesung(a, t, env, fehler, baeume, texte, reihe)
+                l = pruefungstest.loesung(a, t, env, fehler, baeume, texte, pruefungstest.reihe(p["id"], t, druck, blatt["v"]))
                 zeile.append(_p(formel_markup(l["kurz"]) if l["kurz"] else "–", klein))
             daten.append(zeile)
         rest = breite - 55 * mm - 10 * mm

@@ -11,6 +11,10 @@ Fragetypen der Teilaufgaben (daten als JSON):
                 einheit_bewertung (1 = Anteil der Antwort, 2 = Anteil der Frage), einheit_links}
   freitext     {format, pflicht, zeilen, anhaenge, bewertungshinweis (HTML), vorlage (HTML)}
   berechnet    aus Moodle uebernommen (Formeln, Variablen mit Wertesaetzen, Einheiten); Bearbeiten folgt in Stufe 2
+  wahrfalsch   {richtig (bool), feedback_wahr, feedback_falsch}  (Stufe 4a: eine Aussage je Frage wie in Moodle)
+  zuordnung    {mischen, paare: [{frage (HTML), antwort (Text)}], ablenker: [Text]}  (Moodle "match")
+  lueckentext  {darstellung (auswahl|ziehen), mischen, unbegrenzt, gruppen: [1..8 je Luecke], ablenker: [{wort, gruppe}]}
+               Die Luecken stehen im Fragetext als [[Wort]]; Moodle "gapselect" (auswahl) bzw. "ddwtos" (ziehen)
   roh          andere Moodle-Fragetypen: {moodle_typ, xml}, werden unveraendert wieder exportiert
 
 Sichtbar ist die Sammlung fuer alle Lehrkraefte (wie die Bausteine der Planung, je Bildungsgang); aendern darf nur,
@@ -33,8 +37,10 @@ from . import db, formel, grunddaten, pdf
 natuerlich = grunddaten.natuerlich
 
 TYPEN = {"multichoice": "Multiple Choice", "numerisch": "Numerisch", "freitext": "Freitext", "berechnet": "Berechnet",
-         "roh": "aus Moodle"}
-NEU_ERLAUBT = ("multichoice", "numerisch", "freitext", "berechnet")      # roh entsteht nur beim Import
+         "wahrfalsch": "Wahr/Falsch", "zuordnung": "Zuordnung", "lueckentext": "Lückentext", "roh": "aus Moodle"}
+NEU_ERLAUBT = ("multichoice", "numerisch", "freitext", "berechnet", "wahrfalsch", "zuordnung", "lueckentext")   # roh nur beim Import
+LUECKE = re.compile(r"\[\[([^\[\]]{1,300}?)\]\]")      # Luecke im Text eines Lueckentexts: [[Wort]]
+MAX_GRUPPE = 8                                        # Moodle: Gruppen 1 bis 8
 BAUARTEN = ("beschreibung", "einzeln")                      # mehrteilige Aufgaben fuer Moodle (Standard: beschreibung)
 NUMMERIERUNG = ("abc", "ABCD", "123", "iii", "IIII", "none")
 MAX_TEXT = 200000
@@ -453,6 +459,14 @@ def hinweise_teil(t):
     elif t["typ"] == "berechnet" and "zeilen" in d:
         if float(d.get("toleranz") or 0) == 0:
             h.append("Toleranz 0")
+    elif t["typ"] == "lueckentext" and d.get("darstellung") == "auswahl":
+        woerter = luecken_woerter(t.get("text") or "")
+        gruppen = (d.get("gruppen") or []) + [1] * len(woerter)
+        for g in set(gruppen[:len(woerter)]):
+            alle = {w for w, x in zip(woerter, gruppen) if x == g} | {a["wort"] for a in d.get("ablenker", []) if a.get("gruppe") == g}
+            if len(alle) < 2:
+                h.append("Lücke ohne Auswahl")
+                break
     return h
 
 
@@ -514,6 +528,83 @@ def _pruefe_multichoice(d, bild_ok=lambda bid: True):
         raise FragenFehler("Bitte mindestens eine richtige Antwort markieren.")
     return {"einzeln": einzeln, "mischen": bool(d.get("mischen", True)),
             "nummerierung": d.get("nummerierung") if d.get("nummerierung") in NUMMERIERUNG else "abc", "antworten": aus}
+
+
+def _pruefe_wahrfalsch(d, bild_ok=lambda bid: True):
+    return {"richtig": d.get("richtig", True) not in (False, 0, "0", "false", "falsch"),
+            "feedback_wahr": bereinigen(str(d.get("feedback_wahr") or ""), bild_ok),
+            "feedback_falsch": bereinigen(str(d.get("feedback_falsch") or ""), bild_ok)}
+
+
+RUECKMELDUNGEN = ("rm_richtig", "rm_teilweise", "rm_falsch")   # kombinierte Rueckmeldungen aus Moodle (nur durchgereicht)
+
+
+def _rueckmeldungen(d, bild_ok):
+    return {k: bereinigen(str(d[k]), bild_ok) for k in RUECKMELDUNGEN if d.get(k)}
+
+
+def _kurztext(wert, max_len=300):
+    """Antwort einer Zuordnung bzw. Wort eines Lueckentexts: reiner Text in einer Zeile (Moodle zeigt dort kein HTML)."""
+    return " ".join(nur_text(str(wert or "")).split())[:max_len]
+
+
+def _pruefe_zuordnung(d, bild_ok=lambda bid: True):
+    paare = d.get("paare")
+    if not isinstance(paare, list) or len(paare) < 2:
+        raise FragenFehler("Eine Zuordnung braucht mindestens zwei Paare.")
+    if len(paare) > 30:
+        raise FragenFehler("Höchstens 30 Paare.")
+    aus = []
+    for nr, x in enumerate(paare, 1):
+        frage = bereinigen(str((x or {}).get("frage") or ""), bild_ok)
+        antwort = _kurztext((x or {}).get("antwort"))
+        if not frage or not antwort:
+            raise FragenFehler("Bitte bei Paar %d links und rechts etwas eintragen (oder das Paar entfernen)." % nr)
+        aus.append({"frage": frage, "antwort": antwort})
+    ablenker = d.get("ablenker") or []
+    if not isinstance(ablenker, list) or len(ablenker) > 20:
+        raise FragenFehler("Höchstens 20 Ablenker.")
+    ablenker = [w for w in (_kurztext(a) for a in ablenker) if w]
+    if len({a["antwort"] for a in aus} | set(ablenker)) < 3:
+        raise FragenFehler("Moodle verlangt rechts mindestens drei verschiedene Antworten. Bitte ein drittes Paar oder einen Ablenker ergänzen.")
+    return dict({"mischen": d.get("mischen", True) not in (False, 0, "0", "false"), "paare": aus, "ablenker": ablenker},
+                **_rueckmeldungen(d, bild_ok))
+
+
+def luecken_woerter(text):
+    """Woerter der Luecken [[Wort]] im Text, in Reihenfolge."""
+    return [_kurztext(m, 200) for m in LUECKE.findall(text or "")]
+
+
+def _gruppe(wert):
+    try:
+        g = int(wert)
+    except (TypeError, ValueError):
+        return 1
+    return g if 1 <= g <= MAX_GRUPPE else 1
+
+
+def _pruefe_lueckentext(d, text, bild_ok=lambda bid: True):
+    woerter = luecken_woerter(text)
+    if not woerter:
+        raise FragenFehler("Bitte im Text mindestens eine Lücke markieren: das Wort in doppelte eckige Klammern setzen, z. B. [[Stern]].")
+    if len(woerter) > 50:
+        raise FragenFehler("Höchstens 50 Lücken.")
+    if not all(woerter):
+        raise FragenFehler("Eine Lücke ist leer. Bitte zwischen [[ und ]] das richtige Wort eintragen.")
+    gruppen = d.get("gruppen") if isinstance(d.get("gruppen"), list) else []
+    gruppen = [_gruppe(g) for g in gruppen[:len(woerter)]] + [1] * max(0, len(woerter) - len(gruppen))
+    ablenker = d.get("ablenker") or []
+    if not isinstance(ablenker, list) or len(ablenker) > 40:
+        raise FragenFehler("Höchstens 40 Ablenker.")
+    aus = []
+    for a in ablenker:
+        wort = _kurztext((a or {}).get("wort") if isinstance(a, dict) else a, 200)
+        if wort and "[" not in wort and "]" not in wort:
+            aus.append({"wort": wort, "gruppe": _gruppe((a or {}).get("gruppe") if isinstance(a, dict) else 1)})
+    return dict({"darstellung": "ziehen" if d.get("darstellung") == "ziehen" else "auswahl",
+                 "mischen": d.get("mischen", True) not in (False, 0, "0", "false"), "unbegrenzt": bool(d.get("unbegrenzt")),
+                 "gruppen": gruppen, "ablenker": aus}, **_rueckmeldungen(d, bild_ok))
 
 
 def _einheiten(liste):
@@ -703,8 +794,18 @@ def aufgabe_speichern(con, konto, daten, aid=None):
         if tid is None and typ not in NEU_ERLAUBT:
             raise FragenFehler("Unbekannter Fragetyp.")
         d = t.get("daten") or {}
+        teiltext = bereinigen(t.get("text") or "", bild_ok)
         if typ == "multichoice":
             d = _pruefe_multichoice(d, bild_ok)
+        elif typ == "wahrfalsch":
+            d = _pruefe_wahrfalsch(d, bild_ok)
+        elif typ == "zuordnung":
+            d = _pruefe_zuordnung(d, bild_ok)
+        elif typ == "lueckentext":
+            try:
+                d = _pruefe_lueckentext(d, teiltext, bild_ok)
+            except FragenFehler as f:
+                raise FragenFehler(("Teilaufgabe %s: " % chr(64 + nr) if len(teile_ein) > 1 else "") + str(f))
         elif typ == "numerisch":
             d = _pruefe_numerisch(d)
         elif typ == "freitext":
@@ -719,7 +820,6 @@ def aufgabe_speichern(con, konto, daten, aid=None):
             if tid is None:
                 raise FragenFehler("Bitte die Rechnung eingeben.")
             d = json.loads(alte_teile[tid]["daten"])
-        teiltext = bereinigen(t.get("text") or "", bild_ok)
         if not teiltext and typ != "roh":
             raise FragenFehler("Bitte bei Teilaufgabe %s den Fragetext eingeben." % chr(64 + nr) if len(teile_ein) > 1
                                else "Bitte den Fragetext eingeben.")
@@ -751,6 +851,12 @@ def _teile_schreiben(con, lid, aid, text, teile, alte_teile=None):
         elif t["typ"] == "multichoice":
             for a in t["daten"]["antworten"]:
                 texte += [a["text"], a["feedback"]]
+        elif t["typ"] == "wahrfalsch":
+            texte += [t["daten"]["feedback_wahr"], t["daten"]["feedback_falsch"]]
+        elif t["typ"] == "zuordnung":
+            texte += [x["frage"] for x in t["daten"]["paare"]]
+        if t["typ"] in ("zuordnung", "lueckentext"):
+            texte += [t["daten"][k] for k in RUECKMELDUNGEN if k in t["daten"]]
     neu = iter(_bilder_zuordnen(con, lid, aid, texte))
     con.execute("UPDATE aufgabe SET text = ? WHERE id = ?", (next(neu), aid))
     for t in teile:
@@ -760,6 +866,15 @@ def _teile_schreiben(con, lid, aid, text, teile, alte_teile=None):
         elif t["typ"] == "multichoice":
             for a in t["daten"]["antworten"]:
                 a["text"], a["feedback"] = next(neu), next(neu)
+        elif t["typ"] == "wahrfalsch":
+            t["daten"]["feedback_wahr"], t["daten"]["feedback_falsch"] = next(neu), next(neu)
+        elif t["typ"] == "zuordnung":
+            for x in t["daten"]["paare"]:
+                x["frage"] = next(neu)
+        if t["typ"] in ("zuordnung", "lueckentext"):
+            for k in RUECKMELDUNGEN:
+                if k in t["daten"]:
+                    t["daten"][k] = next(neu)
     behalten = set()
     for nr, t in enumerate(teile, 1):
         werte = (nr, t["typ"], t["name"], t["text"], t["punkte"], t["abzug"], t["feedback"], json.dumps(t["daten"], ensure_ascii=False))

@@ -836,6 +836,14 @@ def api_aufgabe(h, con, daten, aid):
     h.antwort(200, fragen.aufgabe_holen(con, k, _ganzzahl(aid)))
 
 
+def api_aufgabenteil_umwandeln(h, con, daten, tid):
+    """Teil "aus Moodle" -> bearbeitbarer Teil (Wahr/Falsch, Zuordnung, Lueckentext). Gespeichert wird erst mit der Aufgabe."""
+    k = h.konto(con)
+    with db.transaktion(con):
+        r = fragen_moodle.umwandeln(con, k, _ganzzahl(tid))
+    h.antwort(200, r)
+
+
 def _fragen_schritt(funktion, art=None):
     """Aenderung an der Fragensammlung; Antwort {ok, id}."""
     def schritt(h, con, daten, oid=None):
@@ -2137,6 +2145,7 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("POST", r"/api/aufgabe/" + ID + "/loeschen", _fragen_schritt(lambda con, k, d, i: fragen.aufgabe_loeschen(con, k, i), "aufgabe_geloescht")),
     ("POST", r"/api/aufgabe/" + ID + "/kopieren",
      _fragen_schritt(lambda con, k, d, i: fragen.aufgabe_kopieren(con, k, i, d.get("kategorie_id")), "aufgabe_kopiert")),
+    ("POST", r"/api/aufgabenteil/" + ID + "/umwandeln", api_aufgabenteil_umwandeln),
     ("POST", r"/api/aufgabenbild", api_aufgabenbild_neu),
     ("GET", r"/api/aufgabenbild/" + ID, api_aufgabenbild),
     ("POST", r"/api/aufgabenbild/" + ID + "/ersetzen", api_aufgabenbild_ersetzen),

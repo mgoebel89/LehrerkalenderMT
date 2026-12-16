@@ -221,7 +221,7 @@ class MoodleXml(Basis):
         self.assertEqual([e["name"] for e in teiler["teile"][1]["daten"]["einheiten"]], ["A", "mA", "µA"])
         self.assertEqual(teiler["teile"][0]["daten"]["bewertungshinweis"], "<p>Teilung im Verhältnis der Widerstände</p>")
         rechnen = fragen.aufgaben(self.con, self.k, kat["Rechnen"])
-        self.assertEqual([a["typen"] for a in rechnen], [["berechnet"], ["roh"]])
+        self.assertEqual([a["typen"] for a in rechnen], [["berechnet"], ["wahrfalsch"]])   # Wahr/Falsch seit 0.43.0 bearbeitbar
         # zweimal einlesen: nichts doppelt
         with db.transaktion(self.con):
             r = fragen_moodle.einlesen(self.con, self.k, XML, self.bs)
@@ -401,3 +401,161 @@ class Berechnet(Basis):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- Stufe 4a (0.43.0): Wahr/Falsch, Zuordnung, Lueckentext ---
+
+XML_4A = """<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="category"><category><text>$course$/top/Lernfeld 07/Schuetzschaltung</text></category></question>
+  <question type="truefalse">
+    <name><text>Oeffner</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Ein Öffner ist in Ruhe geschlossen.</p>]]></text></questiontext>
+    <defaultgrade>1</defaultgrade><penalty>1</penalty>
+    <answer fraction="0"><text>true</text><feedback><text>Leider nein.</text></feedback></answer>
+    <answer fraction="100"><text>false</text><feedback><text>Genau.</text></feedback></answer>
+  </question>
+  <question type="match">
+    <name><text>Kennbuchstaben</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Ordnen Sie zu.</p>]]></text></questiontext>
+    <defaultgrade>3</defaultgrade><shuffleanswers>true</shuffleanswers>
+    <correctfeedback format="html"><text><![CDATA[<p>Alles richtig.</p>]]></text></correctfeedback>
+    <subquestion format="html"><text><![CDATA[<p>Q <img src="@@PLUGINFILE@@/q.png"></p>]]></text>
+      <file name="q.png" path="/" encoding="base64">{bild}</file><answer><text>Schalten</text></answer></subquestion>
+    <subquestion format="html"><text><![CDATA[<p>K</p>]]></text><answer><text>Verarbeiten</text></answer></subquestion>
+    <subquestion format="html"><text></text><answer><text>Speichern</text></answer></subquestion>
+  </question>
+  <question type="gapselect">
+    <name><text>Anlauf</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Erst [[1]], dann [[2]]; der Strom sinkt auf [[3]], wieder [[1]].</p>]]></text></questiontext>
+    <defaultgrade>4</defaultgrade><shuffleanswers>0</shuffleanswers>
+    <selectoption><text>Stern</text><group>1</group></selectoption>
+    <selectoption><text>Dreieck</text><group>1</group></selectoption>
+    <selectoption><text>ein Drittel</text><group>2</group></selectoption>
+    <selectoption><text>Reihe</text><group>1</group></selectoption>
+    <selectoption><text>die Hälfte</text><group>2</group></selectoption>
+  </question>
+  <question type="ddwtos">
+    <name><text>Kaputt</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Lücke [[4]] ohne Wort.</p>]]></text></questiontext>
+    <dragbox><text>A</text><group>1</group></dragbox>
+  </question>
+</quiz>
+""".replace("{bild}", BILD)
+
+
+class Stufe4a(Basis):
+    def neu(self, teile, name="Schuetz", text=""):
+        if not hasattr(self, "kat4a"):
+            self.kat4a = self.kategorie("Schuetz", lf=self.lf7)
+        kat = self.kat4a
+        with db.transaktion(self.con):
+            return fragen.aufgabe_speichern(self.con, self.k, {"kategorie_id": kat, "name": name, "text": text, "teile": teile})
+
+    def test_speichern_und_pruefen(self):
+        aid = self.neu([
+            {"typ": "wahrfalsch", "text": "<p>Aussage</p>", "daten": {"richtig": False, "feedback_wahr": "<p>Nein</p><script>x</script>"}},
+            {"typ": "zuordnung", "text": "<p>Zuordnen</p>", "punkte": 3, "daten": {"mischen": False, "paare": [
+                {"frage": "<p>Q</p>", "antwort": "<b>Schalten</b>"}, {"frage": "K", "antwort": "  Verarbeiten "}], "ablenker": ["Speichern", " "]}},
+            {"typ": "lueckentext", "text": "<p>Erst [[Stern]], dann [[ Dreieck ]].</p>", "punkte": 2,
+             "daten": {"darstellung": "ziehen", "gruppen": [1, 99], "ablenker": [{"wort": "Reihe", "gruppe": 1}, {"wort": "[x]"}], "unbegrenzt": 1}}])
+        a = fragen.aufgabe_holen(self.con, self.k, aid)
+        wf, zo, lt = a["teile"]
+        self.assertEqual(wf["daten"], {"richtig": False, "feedback_wahr": "<p>Nein</p>", "feedback_falsch": ""})
+        self.assertEqual(zo["daten"], {"mischen": False, "paare": [{"frage": "<p>Q</p>", "antwort": "Schalten"},
+                                                                   {"frage": "K", "antwort": "Verarbeiten"}], "ablenker": ["Speichern"]})
+        self.assertEqual(lt["daten"], {"darstellung": "ziehen", "mischen": True, "unbegrenzt": True, "gruppen": [1, 1],
+                                       "ablenker": [{"wort": "Reihe", "gruppe": 1}]})
+        self.assertEqual(fragen.luecken_woerter(lt["text"]), ["Stern", "Dreieck"])
+        self.assertEqual(fragen.aufgaben(self.con, self.k, a["kategorie_id"])[0]["typen"], ["wahrfalsch", "zuordnung", "lueckentext"])
+        for teil, fehler in (({"typ": "zuordnung", "text": "x", "daten": {"paare": [{"frage": "a", "antwort": "b"}]}}, "zwei Paare"),
+                             ({"typ": "zuordnung", "text": "x", "daten": {"paare": [{"frage": "a", "antwort": "b"}, {"frage": "c", "antwort": "d"}]}},
+                              "drei verschiedene"),
+                             ({"typ": "zuordnung", "text": "x", "daten": {"paare": [{"frage": "a", "antwort": "b"}, {"frage": "", "antwort": "d"}],
+                                                                          "ablenker": ["e"]}}, "Paar 2"),
+                             ({"typ": "lueckentext", "text": "<p>ohne Lücke</p>", "daten": {}}, "mindestens eine Lücke")):
+            with self.subTest(fehler=fehler), self.assertRaisesRegex(fragen.FragenFehler, fehler):
+                self.neu([teil], name="Fehler")
+        # Auswahl ohne zweites Wort in einer Gruppe: Hinweis in der Liste
+        aid = self.neu([{"typ": "lueckentext", "text": "<p>[[Stern]]</p>", "daten": {"darstellung": "auswahl"}}], name="Einsam")
+        liste = {x["name"]: x for x in fragen.aufgaben(self.con, self.k, a["kategorie_id"])}
+        self.assertIn("Lücke ohne Auswahl", liste["Einsam"]["hinweise"])
+
+    def test_moodle_hin_und_zurueck(self):
+        with db.transaktion(self.con):
+            r = fragen_moodle.einlesen(self.con, self.k, XML_4A, self.bs)
+        self.assertEqual(r["aufgaben"], 4)
+        kat = {k["name"]: k["id"] for lf in fragen.sammlung(self.con, self.bs) for k in lf["kategorien"]}["Schuetzschaltung"]
+        liste = {x["name"]: x for x in fragen.aufgaben(self.con, self.k, kat)}
+        self.assertEqual({n: x["typen"] for n, x in liste.items()},
+                         {"Oeffner": ["wahrfalsch"], "Kennbuchstaben": ["zuordnung"], "Anlauf": ["lueckentext"], "Kaputt": ["roh"]})
+        wf = fragen.aufgabe_holen(self.con, self.k, liste["Oeffner"]["id"])["teile"][0]
+        self.assertEqual(wf["daten"], {"richtig": False, "feedback_wahr": "Leider nein.", "feedback_falsch": "Genau."})
+        zo = fragen.aufgabe_holen(self.con, self.k, liste["Kennbuchstaben"]["id"])["teile"][0]
+        self.assertRegex(zo["daten"]["paare"][0]["frage"], r'<img src="/api/aufgabenbild/\d+"')
+        self.assertEqual((zo["daten"]["ablenker"], zo["daten"]["rm_richtig"]), (["Speichern"], "<p>Alles richtig.</p>"))
+        lt = fragen.aufgabe_holen(self.con, self.k, liste["Anlauf"]["id"])["teile"][0]
+        self.assertEqual(lt["text"], "<p>Erst [[Stern]], dann [[Dreieck]]; der Strom sinkt auf [[ein Drittel]], wieder [[Stern]].</p>")
+        self.assertEqual(lt["daten"], {"darstellung": "auswahl", "mischen": False, "unbegrenzt": False, "gruppen": [1, 1, 2, 1],
+                                       "ablenker": [{"wort": "Reihe", "gruppe": 1}, {"wort": "die Hälfte", "gruppe": 2}]})
+        # Ausgeben und wieder einlesen
+        aus = fragen_moodle.exportieren(self.con, fragen_moodle.kategorie_aufgaben(self.con, kat))
+        q = ET.fromstring(aus.encode())
+        self.assertEqual([x.get("type") for x in q.findall("question") if x.get("type") != "category"],
+                         ["truefalse", "match", "gapselect", "ddwtos"])
+        tf = q.find("question[@type='truefalse']")
+        self.assertEqual([(x.get("fraction"), x.findtext("text"), x.findtext("feedback/text")) for x in tf.findall("answer")],
+                         [("0", "true", "Leider nein."), ("100", "false", "Genau.")])
+        m = q.find("question[@type='match']")
+        self.assertEqual([x.findtext("answer/text") for x in m.findall("subquestion")], ["Schalten", "Verarbeiten", "Speichern"])
+        self.assertIn("@@PLUGINFILE@@/q.png", m.find("subquestion/text").text)
+        self.assertEqual(base64.b64decode(m.find("subquestion/file").text), png())
+        self.assertEqual(m.findtext("correctfeedback/text"), "<p>Alles richtig.</p>")
+        g = q.find("question[@type='gapselect']")
+        self.assertIn("Erst [[1]], dann [[2]]; der Strom sinkt auf [[3]], wieder [[1]].", g.findtext("questiontext/text"))
+        self.assertEqual([(x.findtext("text"), x.findtext("group")) for x in g.findall("selectoption")],
+                         [("Stern", "1"), ("Dreieck", "1"), ("ein Drittel", "2"), ("Reihe", "1"), ("die Hälfte", "2")])
+        self.assertEqual(g.findtext("shuffleanswers"), "0")
+        v = fragen_moodle.pruefen(self.con, aus, self.bs)
+        self.assertEqual((v["fragen"], v["aufgaben"], v["doppelt"]), (4, 4, 4))
+
+    def test_ziehen_mehrfach_und_unbegrenzt(self):
+        aid = self.neu([{"typ": "lueckentext", "text": "<p>[[Stern]] und [[Stern]] und [[Dreieck]]</p>",
+                         "daten": {"darstellung": "ziehen", "ablenker": [{"wort": "Reihe", "gruppe": 2}]}}])
+        q = ET.fromstring(fragen_moodle.exportieren(self.con, [aid]).encode()).find("question[@type='ddwtos']")
+        self.assertIn("[[1]] und [[1]] und [[2]]", q.findtext("questiontext/text"))
+        self.assertEqual([(x.findtext("text"), x.findtext("group"), x.find("infinite") is not None) for x in q.findall("dragbox")],
+                         [("Stern", "1", True), ("Dreieck", "1", False), ("Reihe", "2", False)])
+
+    def test_umwandeln(self):
+        with db.transaktion(self.con):
+            fragen_moodle.einlesen(self.con, self.k, XML, self.bs)     # Wahr/Falsch dort ist heute schon bearbeitbar
+        kat = {k["name"]: k["id"] for lf in fragen.sammlung(self.con, self.bs) for k in lf["kategorien"]}["Rechnen"]
+        aid = [x for x in fragen.aufgaben(self.con, self.k, kat) if x["name"] == "Wahr"][0]["id"]
+        # so lag eine Wahr/Falsch-Frage vor 0.43.0 in der Sammlung: unveraendert aus Moodle
+        q = ET.fromstring(XML.encode()).find("question[@type='truefalse']")
+        with db.transaktion(self.con):
+            self.con.execute("UPDATE aufgabe_teil SET typ = 'roh', daten = ? WHERE aufgabe_id = ?",
+                             (json.dumps({"moodle_typ": "truefalse", "xml": ET.tostring(q, encoding="unicode")}), aid))
+        a = fragen.aufgabe_holen(self.con, self.k, aid)
+        tid = a["teile"][0]["id"]
+        with self.assertRaisesRegex(fragen.FragenFehler, "angelegt"):
+            fragen_moodle.umwandeln(self.con, self.r, tid)
+        with db.transaktion(self.con):
+            r = fragen_moodle.umwandeln(self.con, self.k, tid)
+        self.assertEqual((r["teil"]["typ"], r["teil"]["id"], r["teil"]["daten"]["richtig"]), ("wahrfalsch", None, True))
+        self.assertEqual(fragen.aufgabe_holen(self.con, self.k, aid)["teile"][0]["typ"], "roh")   # erst mit dem Speichern
+        with db.transaktion(self.con):
+            fragen.aufgabe_speichern(self.con, self.k, dict(a, teile=[r["teil"]]), aid)
+        neu = fragen.aufgabe_holen(self.con, self.k, aid)["teile"]
+        self.assertEqual([(t["typ"], t["text"]) for t in neu], [("wahrfalsch", "<p>Strom fließt.</p>")])
+        with self.assertRaisesRegex(fragen.FragenFehler, "nicht \\(mehr\\)"):
+            fragen_moodle.umwandeln(self.con, self.k, tid)
+        # andere Moodle-Typen: noch nicht
+        q = ET.fromstring(XML_4A.encode()).find("question[@type='ddwtos']")
+        with db.transaktion(self.con):
+            self.con.execute("UPDATE aufgabe_teil SET typ = 'roh', daten = ? WHERE aufgabe_id = ?",
+                             (json.dumps({"moodle_typ": "ordering", "xml": ET.tostring(q, encoding="unicode").replace("ddwtos", "ordering")}), aid))
+        tid = fragen.aufgabe_holen(self.con, self.k, aid)["teile"][0]["id"]
+        with self.assertRaisesRegex(fragen.FragenFehler, "noch nicht umwandeln"):
+            fragen_moodle.umwandeln(self.con, self.k, tid)

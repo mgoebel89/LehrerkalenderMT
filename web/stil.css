@@ -769,6 +769,15 @@ dialog.breit:has(.aw-export) { width: min(1100px, calc(100vw - 24px)); }
 .fr-tab td.warn { color: var(--rot); font-weight: 600; }
 .fr-formel { background: var(--bg); border: 1px solid var(--linie); border-radius: 6px; padding: 2px 8px; }
 .fr-hinweise { margin: 4px 0 0; padding-left: 18px; }
+/* Stufe 4a: Zuordnung und Lueckentext */
+.fr-paar { display: grid; grid-template-columns: 26px minmax(0, 1.3fr) 18px minmax(0, 1fr) 32px; gap: 8px; align-items: center; }
+.fr-paar-kopf { align-items: end; }
+.fr-nr { color: var(--leise); font-variant-numeric: tabular-nums; text-align: right; }
+.fr-pfeil { color: var(--leise); text-align: center; }
+.fr-ablenker { display: grid; grid-template-columns: minmax(0, 1fr) auto 32px; gap: 8px; align-items: center; max-width: 560px; }
+.fr-gruppe { width: auto; min-width: 4em; }
+.fr-rm summary { cursor: pointer; color: var(--leise); font-weight: 600; font-size: .9em; }
+.fr-rm[open] summary { margin-bottom: 8px; }
 .fr-teil-ansicht { border-top: 1px solid var(--linie); padding-top: 8px; display: grid; gap: 6px; }
 @media (max-width: 900px) { .fr-sammlung { grid-template-columns: minmax(0, 1fr); } .fr-baum { position: static; max-height: none; } }
 @media (max-width: 640px) {
@@ -777,6 +786,10 @@ dialog.breit:has(.aw-export) { width: min(1100px, calc(100vw - 24px)); }
   .fr-a-chips { grid-column: 1 / -1; justify-content: flex-start; }
   .fr-antwort { grid-template-columns: 28px minmax(0, 1fr) auto; }
   .fr-anteil { display: none; }
+  .fr-paar { grid-template-columns: 22px minmax(0, 1fr) 32px; }
+  .fr-paar > .fr-pfeil { display: none; }
+  .fr-paar > input { grid-column: 2; }
+  .fr-paar-kopf { display: none; }
 }
 
 /* Berechnete Fragen: Variablen, mehrzeilige Rechnung, Tastenfeld, Probe (0.35.0) */

@@ -506,6 +506,45 @@ def _antworten(pid, t, druck, v):
     return reihe
 
 
+def wahl_liste(t):
+    """Was zur Wahl steht, in der Reihenfolge der Bearbeitung: Zuordnung -> Antworten rechts (jede einmal, dann die Ablenker);
+    Lueckentext -> [(Wort, Gruppe)] wie im Moodle-Export (Woerter der Luecken, dann Ablenker)."""
+    d = t["daten"]
+    if t["typ"] == "zuordnung":
+        aus = []
+        for w in [x["antwort"] for x in d.get("paare", [])] + list(d.get("ablenker", [])):
+            if w not in aus:
+                aus.append(w)
+        return aus
+    if t["typ"] == "lueckentext":
+        return [(w, g) for w, g, _ in fragen_moodle.luecken_nummern(t["text"], d)[1]]
+    return []
+
+
+def reihe(pid, t, druck, v):
+    """Reihenfolge fuer Variante v: Multiple Choice -> Indizes der Antworten (ab Gruppe B gemischt); Zuordnung und Lueckentext ->
+    wahl_liste, gemischt, wenn die Frage es vorsieht. Auf Papier auch in Gruppe A, sonst stuende die Loesung in der Reihenfolge da;
+    ohne „Antworten mischen“ im Test haben alle Gruppen dieselbe Reihenfolge."""
+    if t["typ"] == "multichoice":
+        return _antworten(pid, t, druck, v)
+    if t["typ"] not in ("zuordnung", "lueckentext"):
+        return None
+    liste = wahl_liste(t)
+    if t["daten"].get("mischen", True) and len(liste) > 1:
+        z = _zufall(pid, "wahl", v if druck["mischen"] else 0, t["id"])
+        vorher = list(liste)
+        for _ in range(5):
+            z.shuffle(liste)
+            if liste != vorher:
+                break
+    return liste
+
+
+def wahl_zeichen(i):
+    """a) b) … z) aa) ab) … fuer die rechte Spalte einer Zuordnung."""
+    return chr(97 + i) if i < 26 else chr(96 + i // 26) + chr(97 + i % 26)
+
+
 ROEMISCH = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"]
 
 
@@ -595,6 +634,25 @@ def loesung(a, t, env, fehler, baeume, texte, reihe=None):
                     aus["kurz"] = ("%s %s" % (formel.zahl_text(x, ant.get("stellen", 4), art), einheit)).strip()
             except (formel.FormelFehler, KeyError, TypeError, ValueError):
                 aus["zeilen"].append("Formel (Moodle): %s" % ant.get("formel", ""))
+    elif t["typ"] == "wahrfalsch":
+        aus["kurz"] = "wahr" if d.get("richtig", True) else "falsch"
+        aus["zeilen"].append("Die Aussage ist %s." % aus["kurz"])
+    elif t["typ"] == "zuordnung":
+        rechts = reihe if reihe is not None else wahl_liste(t)
+        kurz = []
+        for i, x in enumerate(d.get("paare", []), 1):
+            z = wahl_zeichen(rechts.index(x["antwort"])) if x["antwort"] in rechts else "?"
+            kurz.append("%d%s" % (i, z))
+            frage = fragen.nur_text(_einsetzen(x["frage"], texte)) or "(Bild)"
+            aus["zeilen"].append("%d. %s → %s) %s" % (i, frage if len(frage) <= 60 else frage[:58] + " …", z, x["antwort"]))
+        aus["kurz"] = " ".join(kurz)
+    elif t["typ"] == "lueckentext":
+        woerter = fragen.luecken_woerter(t["text"])
+        ziehen = d.get("darstellung") == "ziehen"
+        nummer = iter(range(1, len(woerter) + 1))
+        aus["html"] = fragen.LUECKE.sub(lambda m: "<b><u>%s%s</u></b>" % ("(%d) " % next(nummer) if ziehen else "",
+                                                                         html.escape(fragen._kurztext(m.group(1), 200), quote=False)), t["text"])
+        aus["kurz"] = ", ".join(woerter)
     else:
         aus["hinweis"] = "Moodle-Fragetyp „%s“: Lösung siehe Moodle." % d.get("moodle_typ", "?")
     return aus

@@ -3,15 +3,20 @@
 // Links Lernfelder mit Kategorien (wie in der Moodle-Fragensammlung), rechts die Aufgaben der gewaehlten Kategorie.
 // Eine Aufgabe = Ausgangstext (mit Bildern) + Teilaufgaben (Multiple Choice, Numerisch mit Einheiten, Berechnet, Freitext).
 // Berechnet: Variablen und Wertesaetze gelten fuer die ganze Aufgabe, die Rechnung ist mehrzeilig wie am Casio fx-991
-// (der Server rechnet live: /api/formel/rechnen). Andere Moodle-Fragetypen werden unveraendert wieder exportiert.
+// (der Server rechnet live: /api/formel/rechnen). Stufe 4a (0.43.0): Wahr/Falsch, Zuordnung, Lueckentext (Moodle gapselect/ddwtos).
+// Andere Moodle-Fragetypen werden unveraendert wieder exportiert; Fragen der Stufe-4a-Typen lassen sich mit „Umwandeln“ bearbeitbar machen.
 // Texte bearbeitet ein kleiner Editor (contenteditable); der Server bereinigt das HTML beim Speichern.
 const Fragen = (() => {
   const el = L.el;
   const F = { daten: null, bg: null, kategorie: null, aufgaben: [] };
   let ort = null;
 
-  const TYP = { multichoice: 'Multiple Choice', numerisch: 'Numerisch', berechnet: 'Berechnet', freitext: 'Freitext', roh: 'aus Moodle' };
-  const NEU = ['multichoice', 'numerisch', 'berechnet', 'freitext'];
+  const TYP = { multichoice: 'Multiple Choice', numerisch: 'Numerisch', berechnet: 'Berechnet', freitext: 'Freitext', wahrfalsch: 'Wahr/Falsch',
+    zuordnung: 'Zuordnung', lueckentext: 'Lückentext', roh: 'aus Moodle' };
+  const NEU = ['multichoice', 'wahrfalsch', 'zuordnung', 'lueckentext', 'numerisch', 'berechnet', 'freitext'];
+  const UMWANDELBAR = ['truefalse', 'match', 'gapselect', 'ddwtos'];   // Moodle-Typen, die „aus Moodle“ bearbeitbar werden koennen
+  const RM = ['rm_richtig', 'rm_teilweise', 'rm_falsch'];             // Moodle-Rueckmeldungen: nur durchreichen
+  const rueckmeldungen = d => Object.fromEntries(RM.filter(k => d[k]).map(k => [k, d[k]]));
   const VORSATZ = { p: 1e12, n: 1e9, 'µ': 1e6, m: 1e3, '': 1, k: 1e-3, M: 1e-6, G: 1e-9 };
   const GRUNDEINHEITEN = ['A', 'V', 'Ω', 'W', 'VA', 'var', 'Hz', 's', 'm', 'N', 'Nm', 'F', 'H', 'J', 'Wh', 'Pa', 'S', 'T'];
   const ZEICHEN = ['Ω', 'µ', 'π', 'Δ', 'φ', 'ω', 'α', 'β', 'η', 'ϑ', '°', '±', '·', '√', '≈', '≤', '≥', '→', '²', '³', '∞'];
@@ -304,7 +309,10 @@ const Fragen = (() => {
 
   function neuerTeil(typ) {
     const v = F.daten.vorgaben;
-    const t = { id: null, typ, name: '', text: '', punkte: 1, abzug: typ === 'freitext' ? 0 : v.abzug, feedback: '', daten: {} };
+    const t = { id: null, typ, name: '', text: '', punkte: 1, abzug: typ === 'freitext' ? 0 : typ === 'wahrfalsch' ? 1 : v.abzug, feedback: '', daten: {} };
+    if (typ === 'wahrfalsch') t.daten = { richtig: true, feedback_wahr: '', feedback_falsch: '' };
+    if (typ === 'zuordnung') t.daten = { mischen: true, paare: [0, 1, 2].map(() => ({ frage: '', antwort: '' })), ablenker: [] };
+    if (typ === 'lueckentext') t.daten = { darstellung: 'auswahl', mischen: true, unbegrenzt: false, gruppen: [], ablenker: [] };
     if (typ === 'multichoice') t.daten = { einzeln: true, mischen: true, nummerierung: 'abc',
       antworten: [0, 1, 2, 3].map(i => ({ text: '', anteil: i === 0 ? 100 : 0, feedback: '' })) };
     if (typ === 'numerisch') t.daten = { antworten: [{ wert: '', toleranz: v.toleranz, toleranzart: v.toleranzart, anteil: 100, feedback: '' }],
@@ -379,6 +387,7 @@ const Fragen = (() => {
     const teile = a.teile.map(t => teilEditor(t, R));
     R.teile = () => teile.map(t => t.rechner());
     R.struktur = () => neuZeichnen();
+    R.ersetzen = (alt, t) => { const i = teile.indexOf(alt); if (i >= 0) { teile[i] = teilEditor(t, R); neuZeichnen(); } };
     const variablen = variablenFelder(R);
     const ausgangHilfe = R.textHilfe(ausgang);
     const ausgangWarnung = el('div', { class: 'banner', text: 'Variablen im Ausgangstext: Moodle setzt Werte nur in berechnete Fragen ein. Beim Export steht der Ausgangstext '
@@ -448,7 +457,7 @@ const Fragen = (() => {
     const punkte = el('input', { type: 'text', inputmode: 'decimal', value: zahlText(t.punkte), class: 'fr-zahl', 'aria-label': 'Punkte' });
     const kopf = el('div', { class: 'fr-teil-kopf' });
     const fach = el('div', { class: 'stapel', style: 'gap:10px' });
-    let typDaten = typFelder(t, R);
+    let typDaten = typFelder(t, R, text);
     const hilfeOrt = el('div');
     const hilfe = () => L.setzen(hilfeOrt, typDaten.rechenDaten && text ? R.textHilfe(text) : null);
     L.setzen(fach, typDaten.element);
@@ -456,15 +465,29 @@ const Fragen = (() => {
     if (typWahl) typWahl.addEventListener('change', () => {
       const neu = neuerTeil(typWahl.value);
       t.typ = neu.typ; t.daten = neu.daten; t.abzug = neu.abzug;
-      typDaten = typFelder(t, R);
+      typDaten = typFelder(t, R, text);
       L.setzen(fach, typDaten.element);
       hilfe();
       if (R.struktur) R.struktur();
     });
+    const umwandelbar = t.typ === 'roh' && t.id && UMWANDELBAR.includes(t.daten.moodle_typ);
+    const umwandeln = async knopf => {
+      knopf.disabled = true;
+      try {
+        const r = await L.api('POST', '/api/aufgabenteil/' + t.id + '/umwandeln', {});
+        r.teil.punkte = zahl(punkte.value, 'die Punkte');
+        R.ersetzen(ich, r.teil);
+        L.meldung('Umgewandelt. Mit „Speichern“ ersetzt sie die Frage aus Moodle.');
+        (r.hinweise || []).forEach(h => L.meldung(h));
+      } catch (e) { knopf.disabled = false; L.meldung(e.message, true); }
+    };
     const element = el('fieldset', { class: 'fr-teil' }, kopf,
       t.typ === 'roh' ? el('div', { class: 'banner' }, 'Fragetyp „' + (t.daten.moodle_typ || '?') + '“ aus Moodle: wird unverändert wieder exportiert. ',
-        'Bearbeiten lassen sich hier nur die Punkte.', ansicht(t.text)) : text.element, hilfeOrt, fach);
-    return {
+        umwandelbar ? 'Mit „Umwandeln“ wird daraus eine Frage, die du hier bearbeiten kannst. ' : 'Bearbeiten lassen sich hier nur die Punkte.',
+        umwandelbar ? el('div', { class: 'zeile', style: 'margin:6px 0' }, el('button', { type: 'button', class: 'haupt',
+          onclick: ev => umwandeln(ev.currentTarget) }, L.symbol('stift'), 'Umwandeln')) : null,
+        ansicht(t.text)) : text.element, hilfeOrt, fach);
+    const ich = {
       element, punkte,
       rechner: () => (typDaten.rechenDaten ? typDaten : null),
       setzeKopf(buchstabe, menue) {
@@ -479,10 +502,14 @@ const Fragen = (() => {
           abzug: t.abzug, feedback: t.feedback || '', daten: typDaten.wert() };
       },
     };
+    return ich;
   }
 
-  function typFelder(t, R) {
+  function typFelder(t, R, text) {
     if (t.typ === 'multichoice') return mcFelder(t.daten);
+    if (t.typ === 'wahrfalsch') return wfFelder(t.daten);
+    if (t.typ === 'zuordnung') return zuordnungFelder(t.daten);
+    if (t.typ === 'lueckentext') return lueckeFelder(t.daten, text);
     if (t.typ === 'numerisch') return numFelder(t.daten);
     if (t.typ === 'freitext') return freitextFelder(t.daten);
     if (t.typ === 'berechnet' && t.daten.zeilen) return berechnetFelder(t.daten, R);
@@ -541,6 +568,151 @@ const Fragen = (() => {
         listeOrt, el('div', { class: 'zeile' }, plus, el('span', { class: 'leise klein', text: 'Haken = richtige Antwort' }))),
       wert: () => ({ einzeln, mischen: mischen.checked, nummerierung: d.nummerierung || 'abc',
         antworten: antworten.map((x, j) => ({ text: editoren[j].wert(), anteil: x.anteil, feedback: x.feedback || '' })) }),
+    };
+  }
+
+  // --- Stufe 4a (0.43.0): Wahr/Falsch, Zuordnung, Lueckentext ---
+
+  // Wahr/Falsch: eine Aussage je Frage (der Fragetext), richtig ist „wahr“ oder „falsch“; Rueckmeldung je Antwort
+  function wfFelder(d) {
+    let richtig = d.richtig !== false;
+    const art = el('div', { class: 'segment', role: 'group', 'aria-label': 'Die Aussage ist' });
+    const zeichnen = () => L.setzen(art, [[true, 'wahr'], [false, 'falsch']].map(([w, txt]) =>
+      el('button', { type: 'button', class: richtig === w ? 'an' : null, 'aria-pressed': richtig === w ? 'true' : 'false',
+        onclick: () => { richtig = w; zeichnen(); } }, txt)));
+    zeichnen();
+    const rmWahr = editor(d.feedback_wahr, { klein: true, platzhalter: 'Leer lassen = keine Rückmeldung' });
+    const rmFalsch = editor(d.feedback_falsch, { klein: true, platzhalter: 'Leer lassen = keine Rückmeldung' });
+    return {
+      element: el('div', { class: 'stapel', style: 'gap:8px' },
+        el('div', { class: 'zeile' }, el('span', { class: 'fr-label', text: 'Die Aussage ist' }), art),
+        el('details', { class: 'fr-rm', open: d.feedback_wahr || d.feedback_falsch ? true : null }, el('summary', { text: 'Rückmeldungen (optional)' }),
+          el('div', { class: 'fr-zwei' }, L.feld('wenn „wahr“ gewählt', rmWahr.element), L.feld('wenn „falsch“ gewählt', rmFalsch.element)))),
+      wert: () => ({ richtig, feedback_wahr: rmWahr.wert(), feedback_falsch: rmFalsch.wert() }),
+    };
+  }
+
+  // Zuordnung (Moodle „match“): links Frage (Text, Formel, Bild), rechts die passende Antwort (nur Text), dazu Ablenker rechts
+  function zuordnungFelder(d) {
+    const paare = (d.paare || []).map(x => Object.assign({}, x));
+    const ablenker = (d.ablenker || []).slice();
+    const mischen = el('input', { type: 'checkbox', checked: d.mischen !== false ? true : null });
+    const paarOrt = el('div', { class: 'fr-antworten' });
+    const ablenkerOrt = el('div', { class: 'fr-antworten' });
+    let editoren = [];
+    const sichern = () => { editoren.forEach((ed, i) => { paare[i].frage = ed.wert(); }); };
+    const zeichnen = () => {
+      editoren = [];
+      L.setzen(paarOrt, el('div', { class: 'fr-paar fr-paar-kopf' }, el('span'), el('span', { class: 'fr-label', text: 'Links (Frage)' }), el('span'),
+        el('span', { class: 'fr-label', text: 'Rechts (passende Antwort)' }), el('span')),
+      paare.map((x, i) => {
+        const ed = editor(x.frage, { klein: true, platzhalter: 'Frage ' + (i + 1) });
+        editoren.push(ed);
+        return el('div', { class: 'fr-paar' }, el('span', { class: 'fr-nr', text: (i + 1) + '.' }), ed.element, el('span', { class: 'fr-pfeil', text: '→' }),
+          el('input', { type: 'text', value: x.antwort, maxlength: 300, 'aria-label': 'Passende Antwort zu Frage ' + (i + 1), oninput: ev => { x.antwort = ev.target.value; } }),
+          el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Paar entfernen', disabled: paare.length <= 2 ? true : null,
+            onclick: () => { sichern(); paare.splice(i, 1); zeichnen(); } }, L.symbol('muell')));
+      }));
+      L.setzen(ablenkerOrt, ablenker.map((w, i) => el('div', { class: 'fr-ablenker' },
+        el('input', { type: 'text', value: w, maxlength: 300, 'aria-label': 'Ablenker ' + (i + 1), placeholder: 'falsche Antwort', oninput: ev => { ablenker[i] = ev.target.value; } }),
+        el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Ablenker entfernen', onclick: () => { ablenker.splice(i, 1); zeichnen(); } }, L.symbol('muell')))));
+    };
+    zeichnen();
+    return {
+      element: el('div', { class: 'stapel', style: 'gap:8px' }, paarOrt,
+        el('div', { class: 'zeile' }, el('button', { type: 'button', onclick: () => { sichern(); paare.push({ frage: '', antwort: '' }); zeichnen(); } }, L.symbol('plus'), 'Paar')),
+        el('div', { class: 'fr-label', text: 'Zusätzliche falsche Antworten rechts (Ablenker)' }), ablenkerOrt,
+        el('div', { class: 'zeile' }, el('button', { type: 'button', onclick: () => { ablenker.push(''); zeichnen(); ablenkerOrt.querySelector('.fr-ablenker:last-child input').focus(); } },
+          L.symbol('plus'), 'Ablenker'), el('label', { class: 'zeile' }, mischen, 'Antworten rechts mischen')),
+        el('p', { class: 'leise klein', text: 'Moodle zeigt rechts nur reinen Text, deshalb gibt es dort keine Formatierung und keine Bilder. '
+          + 'Links sind Text, Formeln und Bilder erlaubt. Bewertung: Jedes richtige Paar bringt seinen Anteil der Punkte.' })),
+      wert: () => {
+        sichern();
+        return Object.assign({ mischen: mischen.checked, paare: paare.filter(x => x.frage || String(x.antwort).trim()),
+          ablenker: ablenker.map(w => w.trim()).filter(Boolean) }, rueckmeldungen(d));
+      },
+    };
+  }
+
+  // Lueckentext (Moodle „gapselect“ = Auswahl in der Luecke, „ddwtos“ = Woerter in die Luecke ziehen). Die Luecken stehen im
+  // Fragetext als [[Wort]]; Gruppen bestimmen, welche Woerter in einer Luecke zur Wahl stehen.
+  const LUECKE = /\[\[([^[\]]{1,300}?)\]\]/g;
+  const lueckenAus = html => { const t = document.createElement('template'); t.innerHTML = html || '';
+    return [...(t.content.textContent || '').matchAll(LUECKE)].map(m => m[1].replace(/\s+/g, ' ').trim()); };
+
+  function lueckeFelder(d, text) {
+    let darstellung = d.darstellung === 'ziehen' ? 'ziehen' : 'auswahl';
+    let luecken = lueckenAus(text.wert()).map((wort, i) => ({ wort, gruppe: (d.gruppen || [])[i] || 1 }));
+    const ablenker = (d.ablenker || []).map(x => Object.assign({}, x));
+    const mischen = el('input', { type: 'checkbox', checked: d.mischen !== false ? true : null });
+    const unbegrenzt = el('input', { type: 'checkbox', checked: d.unbegrenzt ? true : null });
+    const unbegrenztFeld = el('label', { class: 'zeile' }, unbegrenzt, 'Wörter beliebig oft verwendbar');
+    const art = el('div', { class: 'segment', role: 'group', 'aria-label': 'Darstellung in Moodle' });
+    const lueckenOrt = el('div');
+    const ablenkerOrt = el('div', { class: 'fr-antworten' });
+    const warnung = el('div', { class: 'banner warnung', hidden: true });
+    const gruppenWahl = (wert, aendern, label) => el('select', { class: 'fr-gruppe', 'aria-label': label, onchange: ev => aendern(Number(ev.target.value)) },
+      [1, 2, 3, 4, 5, 6, 7, 8].map(g => el('option', { value: g, text: String(g), selected: g === wert ? true : null })));
+    const pruefen = () => {
+      const fehlt = darstellung === 'auswahl' ? [...new Set(luecken.map(l => l.gruppe))].filter(g =>
+        new Set(luecken.filter(l => l.gruppe === g).map(l => l.wort).concat(ablenker.filter(a => a.gruppe === g && a.wort.trim()).map(a => a.wort.trim()))).size < 2) : [];
+      warnung.hidden = !fehlt.length;
+      warnung.textContent = fehlt.length ? 'Gruppe ' + fehlt.join(', ') + ': In der Lücke stünde nur ein Wort zur Auswahl. Bitte einen Ablenker in dieser Gruppe ergänzen.' : '';
+    };
+    const zeichnen = () => {
+      L.setzen(art, [['auswahl', 'Auswahl (Menü in der Lücke)'], ['ziehen', 'Ziehen (Wörter in die Lücke)']].map(([w, txt]) =>
+        el('button', { type: 'button', class: darstellung === w ? 'an' : null, 'aria-pressed': darstellung === w ? 'true' : 'false',
+          onclick: () => { darstellung = w; zeichnen(); } }, txt)));
+      unbegrenztFeld.hidden = darstellung !== 'ziehen';
+      L.setzen(lueckenOrt, luecken.length ? el('table', { class: 'fr-tab' },
+        el('thead', {}, el('tr', {}, el('th', { text: 'Nr' }), el('th', { text: 'richtiges Wort' }), el('th', { text: 'Gruppe' }))),
+        el('tbody', {}, luecken.map((l, i) => el('tr', {}, el('td', { text: String(i + 1) }), el('td', {}, el('b', { text: l.wort })),
+          el('td', {}, gruppenWahl(l.gruppe, g => { l.gruppe = g; pruefen(); }, 'Gruppe der Lücke ' + (i + 1)))))))
+        : el('p', { class: 'leise klein', text: 'Noch keine Lücke. Ein Wort im Text markieren und „Markiertes Wort → Lücke“ wählen oder [[Wort]] schreiben.' }));
+      L.setzen(ablenkerOrt, ablenker.map((a, i) => el('div', { class: 'fr-ablenker' },
+        el('input', { type: 'text', value: a.wort, maxlength: 200, placeholder: 'falsches Wort', 'aria-label': 'Ablenker ' + (i + 1),
+          oninput: ev => { a.wort = ev.target.value; pruefen(); } }),
+        el('label', { class: 'zeile leise klein' }, 'Gruppe', gruppenWahl(a.gruppe, g => { a.gruppe = g; pruefen(); }, 'Gruppe des Ablenkers ' + (i + 1))),
+        el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Ablenker entfernen', onclick: () => { ablenker.splice(i, 1); zeichnen(); } }, L.symbol('muell')))));
+      pruefen();
+    };
+    // Luecken neu lesen, wenn sich der Text aendert; Gruppen bleiben beim gleichen Wort erhalten
+    const neuLesen = () => {
+      const alt = luecken.slice();
+      luecken = lueckenAus(text.wert()).map(wort => {
+        const i = alt.findIndex(l => l.wort === wort);
+        return { wort, gruppe: i >= 0 ? alt.splice(i, 1)[0].gruppe : 1 };
+      });
+      zeichnen();
+    };
+    let uhr = null;
+    text.feld.addEventListener('input', () => { clearTimeout(uhr); uhr = setTimeout(neuLesen, 300); });
+    const markieren = () => {
+      const s = getSelection();
+      const wort = s.rangeCount && text.feld.contains(s.anchorNode) ? s.toString().trim() : '';
+      if (!wort) return L.meldung('Bitte zuerst im Text das Wort markieren, das zur Lücke werden soll.', true);
+      if (/[[\]]/.test(wort) || wort.length > 200) return L.meldung('Das markierte Stück eignet sich nicht als Lücke.', true);
+      text.einfuegen('[[' + wort + ']]');
+      neuLesen();
+    };
+    zeichnen();
+    return {
+      element: el('div', { class: 'stapel', style: 'gap:8px' },
+        el('div', { class: 'zeile' }, el('button', { type: 'button', onmousedown: ev => ev.preventDefault(), onclick: markieren }, '[[ ]] Markiertes Wort → Lücke'),
+          el('span', { class: 'leise klein', text: 'oder im Text [[Wort]] schreiben' })),
+        L.feld('Darstellung in Moodle', art, 'Auf Papier: Auswahl → Wörter an der Lücke zum Unterstreichen; Ziehen → nummerierte Lücken, Wortliste unter dem Text.'),
+        el('div', { class: 'fr-label', text: 'Lücken' }), lueckenOrt,
+        el('div', { class: 'fr-label', text: 'Falsche Wörter (Ablenker), je Gruppe' }), ablenkerOrt,
+        el('div', { class: 'zeile' }, el('button', { type: 'button', onclick: () => { ablenker.push({ wort: '', gruppe: 1 }); zeichnen(); ablenkerOrt.querySelector('.fr-ablenker:last-child input').focus(); } },
+          L.symbol('plus'), 'Ablenker'), el('label', { class: 'zeile' }, mischen, 'Wörter mischen'), unbegrenztFeld),
+        warnung,
+        el('p', { class: 'leise klein', text: 'Bewertung: Jede richtig gefüllte Lücke bringt ihren Anteil der Punkte.' })),
+      wert: () => {
+        neuLesen();
+        return Object.assign({ darstellung, mischen: mischen.checked, unbegrenzt: darstellung === 'ziehen' && unbegrenzt.checked,
+          gruppen: luecken.map(l => l.gruppe), ablenker: ablenker.filter(a => a.wort.trim()).map(a => ({ wort: a.wort.trim(), gruppe: a.gruppe })) },
+        rueckmeldungen(d));
+      },
     };
   }
 

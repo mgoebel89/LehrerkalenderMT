@@ -64,6 +64,11 @@ def _text(el, pfad, vorgabe=""):
     return ((t.text if t is not None else x.text) or "").strip()
 
 
+def _wahr(text, vorgabe=False):
+    t = (text or "").strip().lower()
+    return vorgabe if not t else t in ("true", "1", "yes")
+
+
 def _zahl(text, vorgabe=0.0):
     try:
         return float(str(text).strip().replace(",", "."))
@@ -179,6 +184,15 @@ class _Leser:
                 "einheit_abzug": _zahl(q.findtext("unitpenalty"), 0.1), "einheit_bewertung": 2 if bewertung == "2" else 1,
                 "einheit_links": (q.findtext("unitsleft") or "0").strip() == "1"}
 
+    def rueckmeldungen(self, q):
+        """Kombinierte Rueckmeldungen (richtig / teilweise / falsch) von Zuordnung und Lueckentext, unveraendert fuer den Export."""
+        aus = {}
+        for tag, schluessel in (("correctfeedback", "rm_richtig"), ("partiallycorrectfeedback", "rm_teilweise"), ("incorrectfeedback", "rm_falsch")):
+            t = self.textfeld(q, tag)
+            if fragen.nur_text(t) or "<img" in t:
+                aus[schluessel] = t
+        return aus
+
     def frage(self, q):
         """Eine <question> -> {typ, moodle_typ, name, text, punkte, abzug, feedback, daten} (typ = Teil-Typ oder beschreibung)."""
         mt = q.get("type")
@@ -246,6 +260,47 @@ class _Leser:
                     for x in e["daten"]["antworten"]:
                         x["formel"] = x["formel"].replace("{%s}" % v["name"], "{%s}" % m.group(1))
                     v["name"] = m.group(1)
+        elif mt == "truefalse":
+            e["typ"] = "wahrfalsch"
+            richtig, rueck = True, {"true": "", "false": ""}
+            for a in q.findall("answer"):
+                wert = _text(a, ".").lower()
+                if wert in rueck:
+                    rueck[wert] = self.textfeld(a, "feedback")
+                    if _zahl(a.get("fraction"), 0) > 0:
+                        richtig = wert == "true"
+            e["daten"] = {"richtig": richtig, "feedback_wahr": rueck["true"], "feedback_falsch": rueck["false"]}
+        elif mt == "match":
+            e["typ"] = "zuordnung"
+            paare, ablenker = [], []
+            for x in q.findall("subquestion"):
+                frage, antwort = self.html(x), _text(x, "answer")
+                if fragen.nur_text(frage) or "<img" in frage:
+                    paare.append({"frage": frage, "antwort": antwort})
+                elif antwort:
+                    ablenker.append(antwort)
+            e["daten"] = dict({"mischen": _wahr(q.findtext("shuffleanswers"), True), "paare": paare, "ablenker": ablenker}, **self.rueckmeldungen(q))
+        elif mt in ("gapselect", "ddwtos"):
+            e["typ"] = "lueckentext"
+            wahl = [(_text(x, "text"), int(_zahl(x.findtext("group"), 1)), x.find("infinite") is not None)
+                    for x in q.findall("selectoption" if mt == "gapselect" else "dragbox")]
+            benutzt, gruppen = set(), []
+
+            def luecke(m):
+                n = int(m.group(1))
+                if not 1 <= n <= len(wahl) or not wahl[n - 1][0] or re.search(r"[\[\]]", wahl[n - 1][0]):
+                    raise FragenFehler("Lücke ohne passende Auswahl")
+                benutzt.add(n)
+                gruppen.append(wahl[n - 1][1])
+                return "[[%s]]" % html.escape(wahl[n - 1][0], quote=False)
+            try:
+                e["text"] = re.sub(r"\[\[(\d+)\]\]", luecke, e["text"])
+                e["daten"] = dict({"darstellung": "auswahl" if mt == "gapselect" else "ziehen",
+                                   "mischen": _wahr(q.findtext("shuffleanswers"), True), "unbegrenzt": any(w[2] for w in wahl),
+                                   "gruppen": gruppen, "ablenker": [{"wort": w[0], "gruppe": w[1]} for n, w in enumerate(wahl, 1)
+                                                                    if n not in benutzt and w[0]]}, **self.rueckmeldungen(q))
+            except FragenFehler:
+                e["typ"], e["daten"] = "roh", {"moodle_typ": mt, "xml": e["xml"]}
         else:
             e["typ"] = "roh"
             e["daten"] = {"moodle_typ": mt, "xml": e["xml"]}
@@ -549,6 +604,15 @@ def _teil_aus_moodle(e):
             teil["daten"] = fragen._pruefe_numerisch(teil["daten"])
         elif e["typ"] == "freitext":
             teil["daten"] = fragen._pruefe_freitext(teil["daten"], lambda bid: True)
+        elif e["typ"] in ("wahrfalsch", "zuordnung", "lueckentext"):
+            if e["typ"] == "wahrfalsch":
+                teil["daten"] = fragen._pruefe_wahrfalsch(teil["daten"])
+            elif e["typ"] == "zuordnung":
+                teil["daten"] = fragen._pruefe_zuordnung(teil["daten"])
+            else:
+                teil["daten"] = fragen._pruefe_lueckentext(teil["daten"], teil["text"])
+                if len(fragen.luecken_woerter(teil["text"])) != len(e["daten"]["gruppen"]):
+                    raise FragenFehler("Lücken")
         elif e["typ"] == "berechnet":
             teil["daten"] = fragen._pruefe_berechnet(teil["daten"])
             for a in teil["daten"]["antworten"]:
@@ -720,7 +784,10 @@ class _Schreiber:
         if t["typ"] == "roh":
             self.zeilen.append(_roh_umbenennen(d["xml"], name, t["punkte"], self.schlagwort))
             return
-        typ = {"multichoice": "multichoice", "numerisch": "numerical", "freitext": "essay"}.get(t["typ"]) or d.get("moodle_typ", "calculated")
+        typ = {"multichoice": "multichoice", "numerisch": "numerical", "freitext": "essay", "wahrfalsch": "truefalse", "zuordnung": "match",
+               "lueckentext": "ddwtos" if d.get("darstellung") == "ziehen" else "gapselect"}.get(t["typ"]) or d.get("moodle_typ", "calculated")
+        if t["typ"] == "lueckentext":
+            text, wahl = luecken_nummern(text, d)
         ersatz = []
         if t["typ"] == "berechnet" and "zeilen" in d:
             typ = "calculated"
@@ -747,6 +814,26 @@ class _Schreiber:
                 z.append('<answer fraction="%s" format="moodle_auto_format"><text>%s</text>%s<tolerance>%s</tolerance></answer>'
                          % (_z(a["anteil"]), _z(a["wert"]), self.textfeld("feedback", a["feedback"]), _z(float("%.6g" % tol))))
             z += self.einheiten(d)
+        elif t["typ"] == "wahrfalsch":
+            z.append("<showstandardinstruction>0</showstandardinstruction>")
+            for wert, rm in (("true", d["feedback_wahr"]), ("false", d["feedback_falsch"])):
+                z.append('<answer fraction="%d" format="moodle_auto_format"><text>%s</text>%s</answer>'
+                         % (100 if d["richtig"] == (wert == "true") else 0, wert, self.textfeld("feedback", rm)))
+        elif t["typ"] == "zuordnung":
+            z += ["<shuffleanswers>%s</shuffleanswers>" % ("true" if d["mischen"] else "false")] + self.rueckmeldungen(d)
+            for x in d["paare"]:
+                inhalt, dateien = self.text_und_dateien(x["frage"])
+                z.append('<subquestion format="html"><text>%s</text>%s<answer><text>%s</text></answer></subquestion>'
+                         % (inhalt, dateien, _esc(x["antwort"])))
+            for a in d["ablenker"]:
+                z.append('<subquestion format="html"><text></text><answer><text>%s</text></answer></subquestion>' % _esc(a))
+        elif t["typ"] == "lueckentext":
+            z += ["<shuffleanswers>%d</shuffleanswers>" % (1 if d["mischen"] else 0)] + self.rueckmeldungen(d)
+            for wort, gruppe, mehrfach in wahl:
+                if typ == "gapselect":
+                    z.append("<selectoption><text>%s</text><group>%d</group></selectoption>" % (_esc(wort), gruppe))
+                else:
+                    z.append("<dragbox><text>%s</text><group>%d</group>%s</dragbox>" % (_esc(wort), gruppe, "<infinite/>" if mehrfach else ""))
         elif t["typ"] == "freitext":
             z += ["<responseformat>%s</responseformat>" % d["format"], "<responserequired>%d</responserequired>" % (1 if d["pflicht"] else 0),
                   "<responsefieldlines>%d</responsefieldlines>" % d["zeilen"], "<minwordlimit></minwordlimit>", "<maxwordlimit></maxwordlimit>",
@@ -778,8 +865,64 @@ class _Schreiber:
         z.append("</question>")
         self.zeilen += z
 
+    def rueckmeldungen(self, d):
+        return [self.textfeld(tag, d.get(k, "")) + ("<shownumcorrect/>" if tag == "incorrectfeedback" else "")
+                for tag, k in (("correctfeedback", "rm_richtig"), ("partiallycorrectfeedback", "rm_teilweise"), ("incorrectfeedback", "rm_falsch"))]
+
     def ergebnis(self):
         return "\n".join(self.zeilen + ["</quiz>", ""])
+
+
+def luecken_nummern(text, d):
+    """Lueckentext fuer Moodle: [[Wort]] -> [[n]]. Rueckgabe (text, [(wort, gruppe, mehrfach)]): erst die Woerter der Luecken
+    (gleiches Wort in derselben Gruppe nur einmal), dann die Ablenker. Beim Ziehen muss ein Wort, das in mehreren Luecken
+    gebraucht wird, beliebig oft verwendbar sein."""
+    wahl, nummer, zaehler = [], {}, {}
+    gruppen = list(d.get("gruppen") or [])
+    k = iter(range(10 ** 6))
+
+    def ersetzen(m):
+        i = next(k)
+        schluessel = (fragen._kurztext(m.group(1), 200), gruppen[i] if i < len(gruppen) else 1)
+        if schluessel not in nummer:
+            wahl.append(schluessel)
+            nummer[schluessel] = len(wahl)
+        zaehler[schluessel] = zaehler.get(schluessel, 0) + 1
+        return "[[%d]]" % nummer[schluessel]
+    text = fragen.LUECKE.sub(ersetzen, text or "")
+    for a in d.get("ablenker") or []:
+        if (a["wort"], a["gruppe"]) not in nummer:
+            nummer[(a["wort"], a["gruppe"])] = 0
+            wahl.append((a["wort"], a["gruppe"]))
+    return text, [(w, g, bool(d.get("unbegrenzt")) or zaehler.get((w, g), 0) > 1) for w, g in wahl]
+
+
+def umwandeln(con, konto, teil_id):
+    """Unveraendert uebernommene Moodle-Frage (roh) in eine bearbeitbare Teilaufgabe umwandeln (Stufe 4a). Rueckgabe: der Teil
+    ohne id; gespeichert wird er erst mit der Aufgabe (der alte Teil faellt dann weg). Bilder kommen erneut in die Sammlung."""
+    z = con.execute("SELECT t.typ, t.daten, a.besitzer_id FROM aufgabe_teil t JOIN aufgabe a ON a.id = t.aufgabe_id WHERE t.id = ?",
+                    (teil_id,)).fetchone()
+    if z is None or z["typ"] != "roh":
+        raise FragenFehler("Diese Teilaufgabe gibt es nicht (mehr) unverändert aus Moodle.")
+    if not fragen._darf(konto, z["besitzer_id"]):
+        raise FragenFehler("Umwandeln darf nur, wer die Aufgabe angelegt hat.")
+    xml_text = json.loads(z["daten"]).get("xml")
+    try:
+        q = ET.fromstring(xml_text or "")
+    except ET.ParseError:
+        raise FragenFehler("Die gespeicherte Moodle-Frage lässt sich nicht lesen.")
+    if q.tag != "question":
+        raise FragenFehler("Die gespeicherte Moodle-Frage lässt sich nicht lesen.")
+    leser = _Leser(lambda name, roh: fragen.bild_speichern(con, konto["id"], roh, name))
+    e = leser.frage(q)
+    if e["typ"] not in ("wahrfalsch", "zuordnung", "lueckentext"):
+        raise FragenFehler("Fragen der Art „%s“ lassen sich noch nicht umwandeln." % MOODLE_TYPEN.get(q.get("type"), q.get("type")))
+    teil, roh = _teil_aus_moodle(e)
+    if roh:
+        raise FragenFehler("Diese Frage lässt sich nicht umwandeln: Moodle-Daten passen nicht zur Bearbeitung. Sie bleibt unverändert.")
+    teil.pop("_umwandlung", None)
+    teil.pop("_neu", None)
+    return {"teil": teil, "hinweise": leser.hinweise}
 
 
 def _roh_umbenennen(xml_text, name, punkte, schlagwort=""):
