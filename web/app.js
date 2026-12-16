@@ -329,6 +329,7 @@ async function eigenesPasswort() {
   if (r) S.konto = r.konto;
 }
 
+document.getElementById('abmelden').before(L.neuLadenKnopf('leicht'));
 document.getElementById('abmelden').addEventListener('click', async () => {
   try { await L.api('POST', '/api/abmelden', {}); } catch (e) { /* trotzdem weg */ }
   location.href = '/anmelden';

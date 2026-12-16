@@ -54,6 +54,7 @@ const Rahmen = (() => {
       el('a', { class: 'lk-marke', href: '/app#start' }, el('img', { src: '/static/symbol.svg', alt: '', width: 26, height: 26 }), 'Lehrerkalender MT'),
       logo, el('span', { class: 'lk-unter', text: titel }),
       el('span', { class: 'lk-rechts' }, el('span', { class: 'lk-wer', text: ich.konto.name }),
+        L.neuLadenKnopf('lk-abmelden lk-neu-laden'),
         el('button', { type: 'button', class: 'lk-abmelden', onclick: async () => {
           try { await L.api('POST', '/api/abmelden', {}); } catch (e) { /* trotzdem weg */ }
           location.href = '/anmelden';

@@ -35,3 +35,11 @@ body.lk-mit-rahmen { margin: 0; }
   .lk-seite a { white-space: nowrap; }
   .lk-seite .etikett, .lk-schul-logo { display: none; }
 }
+
+/* Neu-laden-Knopf (0.42.2): nur in der installierten App im eigenen Fenster, im Browser gibt es ihn schon */
+button.nur-app { display: none; }
+@media (display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay) {
+  button.nur-app { display: inline-flex; }
+}
+.lk-neu-laden { align-items: center; padding: 8px 10px; }
+.lk-neu-laden .symbol { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

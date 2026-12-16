@@ -5,7 +5,18 @@
 const L = {
   NAME: 'Lehrerkalender MT',
 
+  laufend: 0,   // Anfragen, die gerade unterwegs sind (neuLaden wartet darauf)
+
   async api(methode, url, daten) {
+    L.laufend++;
+    try {
+      return await L._api(methode, url, daten);
+    } finally {
+      L.laufend--;
+    }
+  },
+
+  async _api(methode, url, daten) {
     const kopf = { 'X-Lehrerkalender': '1' };
     if (daten !== undefined) kopf['Content-Type'] = 'application/json';
     let antwort;
@@ -23,6 +34,22 @@ const L = {
       throw f;
     }
     return inhalt;
+  },
+
+  // Seite neu laden (Knopf in der installierten App, dort fehlt die Browserleiste): erst das gerade bearbeitete
+  // Feld verlassen, damit es wie gewohnt beim Verlassen speichert, dann laufende Anfragen abwarten (hoechstens 3 s)
+  async neuLaden() {
+    const feld = document.activeElement;
+    if (feld && feld !== document.body && typeof feld.blur === 'function') feld.blur();
+    const bis = Date.now() + 3000;
+    do { await new Promise(r => setTimeout(r, 60)); } while (L.laufend > 0 && Date.now() < bis);
+    location.reload();
+  },
+
+  // Knopf dazu; per CSS (Klasse nur-app) nur sichtbar, wenn der Lehrerkalender als App im eigenen Fenster laeuft
+  neuLadenKnopf(klasse) {
+    return L.el('button', { type: 'button', class: (klasse ? klasse + ' ' : '') + 'nur-app', title: 'Seite neu laden (F5)',
+      'aria-label': 'Seite neu laden', onclick: () => L.neuLaden() }, L.symbol('refresh'));
   },
 
   // el('div', {class: 'karte', onclick: fn}, 'Text', kindElement, [weitere])

@@ -622,3 +622,9 @@ button.bo-wahl.an { background: var(--blau); border-color: var(--blau); color: #
   .wb-bund { display: none; }
   .wb-z { grid-template-columns: 118px minmax(0, 1fr) 140px; }
 }
+
+/* Neu-laden-Knopf (0.42.2): nur in der installierten App im eigenen Fenster, im Browser gibt es ihn schon */
+button.nur-app { display: none; }
+@media (display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay) {
+  button.nur-app { display: inline-flex; }
+}
