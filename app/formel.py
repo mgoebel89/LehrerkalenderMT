@@ -851,7 +851,48 @@ def vorschau(rechnung, teile, satz=0):
                     t["mit_ersatz_fehler"] = fehler[letzte["name"]]
                 elif letzte["name"] in env:
                     t["mit_ersatz"] = zahl_text(env[letzte["name"]], t["stellen"], t["stellenart"])
+    for roh, t in zip(teile if isinstance(teile, list) else [], aus):
+        if t is not None and isinstance(roh, dict) and isinstance(roh.get("auswahl"), list):
+            _auswahl_vorschau(t, roh["auswahl"][:10], vnamen, bekannt, ergebnisse if saetze else [], satz, winkel)
     return {"teile": aus, "satz": satz}
+
+
+def _auswahl_vorschau(t, antworten, vnamen, bekannt, ergebnisse, satz, winkel):
+    """Berechnete Multiple Choice: Wert jeder Antwort im gewaehlten Satz, dazu die Saetze, in denen zwei Antworten gleich sind."""
+    liste, baeume = [], []
+    for x in antworten:
+        x = x if isinstance(x, dict) else {}
+        e = {"text": "", "fehler": None}
+        try:
+            b = lesen(x.get("formel"))
+            fehlt = [n for n in namen(b) if n not in vnamen and n not in bekannt]
+            if fehlt:
+                raise FormelFehler("„%s“ ist weder Variable noch Zeile der Rechnung." % fehlt[0])
+            baeume.append((b, str(x.get("einheit") or "")))
+            if ergebnisse:
+                env, fehler = ergebnisse[satz]
+                kaputt = [n for n in namen(b) if n in fehler]
+                if kaputt:
+                    raise FormelFehler(fehler[kaputt[0]])
+                e["text"] = zahl_text(auswerten(b, env, winkel), t["stellen"], t["stellenart"])
+        except FormelFehler as f:
+            if len(baeume) < len(liste) + 1:
+                baeume.append(None)
+            e["fehler"] = str(f)
+        liste.append(e)
+    gleich = []
+    for k, (env, _) in enumerate(ergebnisse):
+        texte = []
+        for x in baeume:
+            if x is None:
+                continue
+            try:
+                texte.append(zahl_text(auswerten(x[0], env, winkel), t["stellen"], t["stellenart"]) + " " + x[1])
+            except FormelFehler:
+                pass
+        if len(texte) != len(set(texte)):
+            gleich.append(k + 1)
+    t["auswahl"], t["auswahl_gleich"] = liste, gleich
 
 
 def _zahl_oder(x, vorgabe):

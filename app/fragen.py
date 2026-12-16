@@ -15,6 +15,11 @@ Fragetypen der Teilaufgaben (daten als JSON):
   zuordnung    {mischen, paare: [{frage (HTML), antwort (Text)}], ablenker: [Text]}  (Moodle "match")
   lueckentext  {darstellung (auswahl|ziehen), mischen, unbegrenzt, gruppen: [1..8 je Luecke], ablenker: [{wort, gruppe}]}
                Die Luecken stehen im Fragetext als [[Wort]]; Moodle "gapselect" (auswahl) bzw. "ddwtos" (ziehen)
+  anordnung    {elemente: [HTML] in richtiger Reihenfolge, bewertung (Moodle gradingtype), layout, auswahl, anzahl, nummerierung}
+               (Stufe 4b, Moodle "ordering")
+  berechnet mit "auswahl": berechnete Multiple Choice (Stufe 4b, Moodle "calculatedmulti"): Rechnung wie oben, dazu
+               auswahl = {einzeln, mischen, nummerierung, antworten: [{formel, anteil, einheit, feedback}]}; jede Antwort ist eine
+               Formel aus Variablen und Zeilen, gerundet wie das Ergebnis (stellen, stellenart)
   roh          andere Moodle-Fragetypen: {moodle_typ, xml}, werden unveraendert wieder exportiert
 
 Sichtbar ist die Sammlung fuer alle Lehrkraefte (wie die Bausteine der Planung, je Bildungsgang); aendern darf nur,
@@ -37,8 +42,14 @@ from . import db, formel, grunddaten, pdf
 natuerlich = grunddaten.natuerlich
 
 TYPEN = {"multichoice": "Multiple Choice", "numerisch": "Numerisch", "freitext": "Freitext", "berechnet": "Berechnet",
-         "wahrfalsch": "Wahr/Falsch", "zuordnung": "Zuordnung", "lueckentext": "Lückentext", "roh": "aus Moodle"}
-NEU_ERLAUBT = ("multichoice", "numerisch", "freitext", "berechnet", "wahrfalsch", "zuordnung", "lueckentext")   # roh nur beim Import
+         "wahrfalsch": "Wahr/Falsch", "zuordnung": "Zuordnung", "lueckentext": "Lückentext", "anordnung": "Anordnung",
+         "berechnet_mc": "Berechnete MC", "roh": "aus Moodle"}
+NEU_ERLAUBT = ("multichoice", "numerisch", "freitext", "berechnet", "wahrfalsch", "zuordnung", "lueckentext", "anordnung")   # roh nur beim Import
+# Moodle "ordering": Bewertung (gradingtype) und weitere Einstellungen, die beim Import erhalten bleiben
+ANORDNUNG_BEWERTUNG = ("ABSOLUTE_POSITION", "RELATIVE_NEXT_EXCLUDE_LAST", "ALL_OR_NOTHING", "RELATIVE_NEXT_INCLUDE_LAST",
+                       "RELATIVE_ONE_PREVIOUS_AND_NEXT", "RELATIVE_ALL_PREVIOUS_AND_NEXT", "LONGEST_ORDERED_SUBSET",
+                       "LONGEST_CONTIGUOUS_SUBSET", "RELATIVE_TO_CORRECT")
+NUMMERIERUNGEN = ("abc", "ABCD", "123", "iii", "IIII", "none")
 LUECKE = re.compile(r"\[\[([^\[\]]{1,300}?)\]\]")      # Luecke im Text eines Lueckentexts: [[Wort]]
 MAX_GRUPPE = 8                                        # Moodle: Gruppen 1 bis 8
 BAUARTEN = ("beschreibung", "einzeln")                      # mehrteilige Aufgaben fuer Moodle (Standard: beschreibung)
@@ -445,6 +456,12 @@ def _teil_dict(z):
     return d
 
 
+def typ_schluessel(t):
+    """Typ fuer Anzeige und Liste: berechnete Multiple Choice ist ein berechneter Teil mit Antwortliste."""
+    d = t["daten"] if isinstance(t["daten"], dict) else json.loads(t["daten"] or "{}")
+    return "berechnet_mc" if t["typ"] == "berechnet" and "auswahl" in d else t["typ"]
+
+
 def hinweise_teil(t):
     """Kurze Warnungen fuer die Liste (z. B. Toleranz 0)."""
     h = []
@@ -456,7 +473,7 @@ def hinweise_teil(t):
             h.append("LaTeX in Einheit")
         if any(e.get("name", "").endswith("ω") or e.get("name", "") == "ω" for e in d.get("einheiten", [])):
             h.append("ω statt Ω?")
-    elif t["typ"] == "berechnet" and "zeilen" in d:
+    elif t["typ"] == "berechnet" and "zeilen" in d and "auswahl" not in d:
         if float(d.get("toleranz") or 0) == 0:
             h.append("Toleranz 0")
     elif t["typ"] == "lueckentext" and d.get("darstellung") == "auswahl":
@@ -499,7 +516,7 @@ def aufgaben(con, konto, kid):
             hinweise += [x for x in hinweise_teil(t) if x not in hinweise]
         vorschau = nur_text(a["text"] or (teile[0]["text"] if teile else ""))
         aus.append({"id": a["id"], "name": a["name"], "besitzer": namen.get(a["besitzer_id"], ""), "darf": _darf(konto, a["besitzer_id"]),
-                    "typen": [t["typ"] for t in teile], "punkte": round(sum(t["punkte"] for t in teile), 4),
+                    "typen": [typ_schluessel(t) for t in teile], "punkte": round(sum(t["punkte"] for t in teile), 4),
                     "teile": len(teile), "vorschau": vorschau[:160], "hinweise": hinweise,
                     "bilder": con.execute("SELECT COUNT(*) FROM aufgabe_bild WHERE aufgabe_id = ?", (a["id"],)).fetchone()[0]})
     return aus
@@ -568,6 +585,30 @@ def _pruefe_zuordnung(d, bild_ok=lambda bid: True):
     if len({a["antwort"] for a in aus} | set(ablenker)) < 3:
         raise FragenFehler("Moodle verlangt rechts mindestens drei verschiedene Antworten. Bitte ein drittes Paar oder einen Ablenker ergänzen.")
     return dict({"mischen": d.get("mischen", True) not in (False, 0, "0", "false"), "paare": aus, "ablenker": ablenker},
+                **_rueckmeldungen(d, bild_ok))
+
+
+def _pruefe_anordnung(d, bild_ok=lambda bid: True):
+    elemente = d.get("elemente")
+    if not isinstance(elemente, list) or len(elemente) < 2:
+        raise FragenFehler("Eine Anordnung braucht mindestens zwei Elemente.")
+    if len(elemente) > 30:
+        raise FragenFehler("Höchstens 30 Elemente.")
+    aus = []
+    for nr, x in enumerate(elemente, 1):
+        x = bereinigen(str(x or ""), bild_ok)
+        if not nur_text(x) and "<img" not in x:
+            raise FragenFehler("Element %d ist leer. Bitte etwas eintragen oder das Element entfernen." % nr)
+        aus.append(x)
+    if len({nur_text(x) for x in aus if "<img" not in x}) < len([x for x in aus if "<img" not in x]):
+        raise FragenFehler("Zwei Elemente sind gleich. Moodle könnte sie nicht unterscheiden.")
+    anzahl = int(_zahl(d.get("anzahl") or 0, "die Anzahl", 0, len(aus)))
+    auswahl = d.get("auswahl") if d.get("auswahl") in ("ALL", "RANDOM", "CONTIGUOUS") else "ALL"
+    return dict({"elemente": aus,
+                 "bewertung": d.get("bewertung") if d.get("bewertung") in ANORDNUNG_BEWERTUNG else "ABSOLUTE_POSITION",
+                 "layout": "HORIZONTAL" if d.get("layout") == "HORIZONTAL" else "VERTICAL",
+                 "auswahl": auswahl, "anzahl": anzahl if auswahl != "ALL" else 0,
+                 "nummerierung": d.get("nummerierung") if d.get("nummerierung") in NUMMERIERUNGEN else "none"},
                 **_rueckmeldungen(d, bild_ok))
 
 
@@ -743,18 +784,75 @@ def pruefe_berechnet(d, rechnung, bekannte, einheiten=None):
         kaputt = [k for k in fehler if k.startswith("Ersatz ")] or ([letzte[0]] if letzte[0] in fehler else [])
         if kaputt:
             raise FragenFehler("Wertesatz %d mit Ersatzwert: %s" % (nr, fehler[kaputt[0]]))
-    bekannte.extend(baeume)
     stellenart = d.get("stellenart") if d.get("stellenart") in ("signifikant", "nachkomma") else "signifikant"
+    stellen = int(_zahl(d.get("stellen", 4), "die Stellen", 0 if stellenart == "nachkomma" else 1, 10))
+    auswahl = _pruefe_auswahl(d["auswahl"], rechnung, alle, vnamen, stellen, stellenart, zeilen) if d.get("auswahl") else None
+    bekannte.extend(baeume)
     aus = {"zeilen": [{"name": str(z.get("name")).strip(), "formel": str(z.get("formel") or "").strip()[:500],
                        "einheit": str(z.get("einheit") or "").strip()[:20]} for z in zeilen],
            "toleranz": _zahl(d.get("toleranz") if d.get("toleranz") not in (None, "") else 1, "die Toleranz", 0, 1e9),
            "toleranzart": "absolut" if d.get("toleranzart") == "absolut" else "relativ",
            "stellen": int(_zahl(d.get("stellen", 4), "die Stellen", 0 if stellenart == "nachkomma" else 1, 10)),
            "stellenart": stellenart}
+    if auswahl:
+        aus["auswahl"] = auswahl
+        return aus           # Multiple Choice: keine Einheiten-Auswahl, keine Ersatzwerte (Moodle "calculatedmulti")
     aus.update(_einheit_optionen(d, _einheiten(d.get("einheiten") or [])))
     if ersatz:
         aus["ersatz"] = ersatz
     return aus
+
+
+def _pruefe_auswahl(a, rechnung, alle, vnamen, stellen, stellenart, zeilen):
+    """Antworten einer berechneten Multiple-Choice-Frage: Formeln pruefen und in allen Wertesaetzen ausrechnen. Zwei Antworten
+    mit gleichem gerundetem Wert waeren in Moodle nicht zu unterscheiden -> Fehler mit dem Wertesatz."""
+    antworten = a.get("antworten") if isinstance(a, dict) else None
+    if not isinstance(antworten, list) or len(antworten) < 2:
+        raise FragenFehler("Bitte mindestens zwei Antworten angeben (die richtige und eine falsche).")
+    if len(antworten) > 10:
+        raise FragenFehler("Höchstens 10 Antworten.")
+    einzeln = a.get("einzeln", True) not in (False, 0, "0", "false")
+    bekannt = set(vnamen) | {n for n, _ in alle}
+    ergebnis_einheit = str(zeilen[-1].get("einheit") or "").strip()[:20]
+    aus, baeume = [], []
+    for nr, x in enumerate(antworten, 1):
+        x = x if isinstance(x, dict) else {}
+        try:
+            b = formel.lesen(x.get("formel"))
+        except formel.FormelFehler as f:
+            raise FragenFehler("Antwort %d: %s" % (nr, f))
+        fehlt = [n for n in formel.namen(b) if n not in bekannt]
+        if fehlt:
+            raise FragenFehler("Antwort %d: „%s“ ist weder Variable noch Zeile der Rechnung." % (nr, fehlt[0]))
+        anteil = _zahl(x.get("anteil", 0), "den Anteil", -100, 100)
+        aus.append({"formel": str(x.get("formel") or "").strip()[:500], "anteil": anteil,
+                    "einheit": str(x.get("einheit") if x.get("einheit") is not None else ergebnis_einheit).strip()[:20],
+                    "feedback": bereinigen(str(x.get("feedback") or ""))})
+        baeume.append(b)
+    richtig = [x for x in aus if x["anteil"] > 0]
+    if not richtig:
+        raise FragenFehler("Bitte die richtige Antwort ankreuzen.")
+    if einzeln:
+        erste = aus.index(richtig[0])
+        for i, x in enumerate(aus):
+            x["anteil"] = 100.0 if i == erste else 0.0
+    for nr, satz in enumerate(rechnung["saetze"], 1):
+        env, fehler = formel.kette(alle, satz, rechnung["winkel"])
+        gesehen = {}
+        for i, b in enumerate(baeume):
+            if any(n in fehler for n in formel.namen(b)):
+                raise FragenFehler("Wertesatz %d, Antwort %d: %s" % (nr, i + 1, next(fehler[n] for n in formel.namen(b) if n in fehler)))
+            try:
+                wert = formel.auswerten(b, env, rechnung["winkel"])
+            except formel.FormelFehler as f:
+                raise FragenFehler("Wertesatz %d, Antwort %d: %s" % (nr, i + 1, f))
+            text = formel.zahl_text(wert, stellen, stellenart) + " " + aus[i]["einheit"]
+            if text in gesehen:
+                raise FragenFehler("Wertesatz %d: Antwort %d und %d ergeben beide %s. Bitte eine falsche Antwort ändern."
+                                   % (nr, gesehen[text] + 1, i + 1, text.strip()))
+            gesehen[text] = i
+    return {"einzeln": einzeln, "mischen": a.get("mischen", True) not in (False, 0, "0", "false"),
+            "nummerierung": a.get("nummerierung") if a.get("nummerierung") in NUMMERIERUNGEN else "abc", "antworten": aus}
 
 
 def aufgabe_speichern(con, konto, daten, aid=None):
@@ -801,6 +899,8 @@ def aufgabe_speichern(con, konto, daten, aid=None):
             d = _pruefe_wahrfalsch(d, bild_ok)
         elif typ == "zuordnung":
             d = _pruefe_zuordnung(d, bild_ok)
+        elif typ == "anordnung":
+            d = _pruefe_anordnung(d, bild_ok)
         elif typ == "lueckentext":
             try:
                 d = _pruefe_lueckentext(d, teiltext, bild_ok)
@@ -855,7 +955,9 @@ def _teile_schreiben(con, lid, aid, text, teile, alte_teile=None):
             texte += [t["daten"]["feedback_wahr"], t["daten"]["feedback_falsch"]]
         elif t["typ"] == "zuordnung":
             texte += [x["frage"] for x in t["daten"]["paare"]]
-        if t["typ"] in ("zuordnung", "lueckentext"):
+        elif t["typ"] == "anordnung":
+            texte += t["daten"]["elemente"]
+        if t["typ"] in ("zuordnung", "lueckentext", "anordnung"):
             texte += [t["daten"][k] for k in RUECKMELDUNGEN if k in t["daten"]]
     neu = iter(_bilder_zuordnen(con, lid, aid, texte))
     con.execute("UPDATE aufgabe SET text = ? WHERE id = ?", (next(neu), aid))
@@ -871,7 +973,9 @@ def _teile_schreiben(con, lid, aid, text, teile, alte_teile=None):
         elif t["typ"] == "zuordnung":
             for x in t["daten"]["paare"]:
                 x["frage"] = next(neu)
-        if t["typ"] in ("zuordnung", "lueckentext"):
+        elif t["typ"] == "anordnung":
+            t["daten"]["elemente"] = [next(neu) for _ in t["daten"]["elemente"]]
+        if t["typ"] in ("zuordnung", "lueckentext", "anordnung"):
             for k in RUECKMELDUNGEN:
                 if k in t["daten"]:
                     t["daten"][k] = next(neu)

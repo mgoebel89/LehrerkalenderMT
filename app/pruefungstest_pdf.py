@@ -820,6 +820,21 @@ def _zuordnung(st, wandler, t, rechts, breite):
     return [Spacer(1, 1 * mm), _p("Tragen Sie den passenden Buchstaben in das Kästchen ein.", st["leise"]), Spacer(1, 1 * mm), tab]
 
 
+def _anordnung(st, wandler, t, reihe, breite):
+    """Anordnung: Elemente gemischt untereinander, davor ein Kaestchen fuer die Nummer der richtigen Reihenfolge."""
+    elemente = t["daten"].get("elemente", [])
+    zeilen = []
+    for i in reihe:
+        kasten = Table([[""]], colWidths=[8 * mm], rowHeights=[6.5 * mm])
+        kasten.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.7, LINIE)]))
+        zeilen.append([kasten, wandler(elemente[i], breite - 13 * mm, st["zelle"]) or [_p("", st["zelle"])]])
+    tab = Table(zeilen, colWidths=[13 * mm, breite - 13 * mm])
+    tab.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+                             ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+    return [Spacer(1, 1 * mm), _p("Tragen Sie die richtige Reihenfolge (1, 2, 3 …) in die Kästchen ein.",
+                                  st["leise"]), Spacer(1, 1 * mm), tab]
+
+
 def _luecken_text(t, wahl):
     """Text eines Lueckentexts fuer Papier: Ziehen -> nummerierte Luecken (1) ______; Auswahl -> ( Stern / Dreieck / Reihe )."""
     d = t["daten"]
@@ -863,8 +878,10 @@ def _teil_inhalt(st, wandler, t, breite, antwort, reihe, lauf=None):
             teile.append(_p("Unterstreichen Sie in jeder Klammer das richtige Wort.", st["leise"]))
     else:
         teile = wandler(t["text"], breite) or []
-    if t["typ"] == "multichoice":
+    if t["typ"] == "multichoice" or (t["typ"] == "berechnet" and "auswahl" in t["daten"]):
         teile += _mc(st, wandler, t, reihe or list(range(len(t["daten"].get("antworten", [])))), breite)
+    elif t["typ"] == "anordnung":
+        teile += _anordnung(st, wandler, t, reihe if reihe is not None else pruefungstest.reihe(0, t, {"mischen": False}, 0), breite)
     elif t["typ"] == "zuordnung":
         teile += _zuordnung(st, wandler, t, reihe if reihe is not None else pruefungstest.wahl_liste(t), breite)
     lauf["wf"] = t["typ"] == "wahrfalsch"
@@ -954,7 +971,7 @@ def test_blatt(con, st, bild, blatt, p, druck, aufgaben, eintraege, kd):
             e = eintraege[i]
             a = aufgaben[e["aufgabe_id"]]
             werte, texte = pruefungstest._werte(a, _satz(druck, a, blatt), e.get("werte"))
-            a = pruefungstest.mit_ersatz(a, werte)
+            a = pruefungstest.mit_auswahl(pruefungstest.mit_ersatz(a, werte), werte)
             if a["teile"]:
                 nr += 1
             reihen = {t["id"]: pruefungstest.reihe(p["id"], t, druck, blatt["v"]) for t in a["teile"]}
@@ -1027,10 +1044,10 @@ def liste_blatt(st, blaetter, p, druck, aufgaben, eintraege):
             continue
         a = aufgaben[e["aufgabe_id"]]
         for j, t in enumerate(a["teile"], 1):
-            if t["typ"] in ("berechnet", "numerisch", "multichoice", "zuordnung"):
+            if t["typ"] in ("berechnet", "numerisch", "multichoice", "zuordnung", "anordnung"):
                 spalten.append((a, t, "%d%s" % (grund[i], buchstabe(j) if len(a["teile"]) > 1 else ""), e.get("werte")))
     if not spalten:
-        return [_p("Der Test hat keine Aufgaben mit Ergebnissen (berechnet, numerisch, Multiple Choice oder Zuordnung).", st["p"])]
+        return [_p("Der Test hat keine Aufgaben mit Ergebnissen (berechnet, numerisch, Multiple Choice, Zuordnung oder Anordnung).", st["p"])]
     klein = ParagraphStyle("lz", parent=st["zelle"], fontSize=8.5, leading=10.5)
     fett = ParagraphStyle("lzb", parent=klein, fontName=schriften()["fett"])
     fluss = [_p("Lösungsliste je Person", st["titel"]),

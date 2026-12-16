@@ -168,7 +168,7 @@ def holen(con, konto, pid):
                     "antwort": e.get("antwort") or {}, "saetze": _saetze(a), "werte": e.get("werte") or {},
                     "variablen": [{"name": v["name"], "stellen": v.get("stellen", 2), "satz": _werte(a, druck["satz"] - 1)[0].get(v["name"])}
                                   for v in a["rechnung"].get("variablen") or []],
-                    "teile": [{"id": x["id"], "typ": x["typ"], "typname": fragen.TYPEN.get(x["typ"], x["typ"]), "punkte": x["punkte"],
+                    "teile": [{"id": x["id"], "typ": x["typ"], "typname": fragen.TYPEN.get(fragen.typ_schluessel(x), x["typ"]), "punkte": x["punkte"],
                                "buchstabe": buchstabe(j) if len(a["teile"]) > 1 else ""} for j, x in enumerate(a["teile"], 1)]})
     lf = con.execute("SELECT lernfeld_id FROM pruefung WHERE id = ?", (pid,)).fetchone()[0]
     return {"eintraege": aus, "summe": round(summe, 4), "entfernt": entfernt, "druck": druck,
@@ -463,6 +463,36 @@ def mit_ersatz(a, werte):
     return dict(a, teile=teile)
 
 
+def auswahl_texte(a, t, env):
+    """Berechnete Multiple Choice: Text jeder Antwort mit den Werten env (gerundet wie das Ergebnis, mit Einheit)."""
+    d = t["daten"]
+    winkel = formel.BOGEN if a["rechnung"].get("winkel") == formel.BOGEN else formel.GRAD
+    aus = []
+    for x in d["auswahl"]["antworten"]:
+        try:
+            wert = formel.auswerten(formel.lesen(x["formel"]), env, winkel)
+            aus.append((formel.zahl_text(wert, d.get("stellen", 4), d.get("stellenart", "signifikant")) + " " + x.get("einheit", "")).strip())
+        except (formel.FormelFehler, KeyError, TypeError, ValueError):
+            aus.append("?")
+    return aus
+
+
+def mit_auswahl(a, werte):
+    """Aufgabe fuer das Blatt: berechnete Multiple Choice bekommt ihre Antworten als Text (daten.antworten wie Multiple Choice)."""
+    if not any(t["typ"] == "berechnet" and "auswahl" in t["daten"] for t in a["teile"]):
+        return a
+    env, _, _ = _rechnen(a, werte)
+    teile = []
+    for t in a["teile"]:
+        if t["typ"] == "berechnet" and "auswahl" in t["daten"]:
+            texte = auswahl_texte(a, t, env)
+            au = t["daten"]["auswahl"]
+            t = dict(t, daten=dict(t["daten"], antworten=[{"text": html.escape(x, quote=False), "anteil": y["anteil"]}
+                                                          for x, y in zip(texte, au["antworten"])], nummerierung=au["nummerierung"]))
+        teile.append(t)
+    return dict(a, teile=teile)
+
+
 def _gruppen(eintraege):
     gruppen = [{"thema": None, "eintraege": []}]
     for i, e in enumerate(eintraege):
@@ -493,11 +523,16 @@ def _anordnung(pid, eintraege, druck, v):
     return gruppen
 
 
+def mc_daten(t):
+    """Antworten und Einstellungen einer Multiple-Choice-Teilaufgabe, auch der berechneten (dort unter daten.auswahl)."""
+    return t["daten"].get("auswahl") or {} if t["typ"] == "berechnet" else t["daten"]
+
+
 def _antworten(pid, t, druck, v):
     """Reihenfolge der Antworten einer Multiple-Choice-Teilaufgabe (Indizes) fuer Variante v."""
-    n = len(t["daten"].get("antworten", []))
+    n = len(mc_daten(t).get("antworten", []))
     reihe = list(range(n))
-    if v and druck["mischen"] and t["daten"].get("mischen", True):
+    if v and druck["mischen"] and mc_daten(t).get("mischen", True):
         z = _zufall(pid, "mc", v, t["id"])
         for _ in range(5):
             z.shuffle(reihe)
@@ -525,8 +560,17 @@ def reihe(pid, t, druck, v):
     """Reihenfolge fuer Variante v: Multiple Choice -> Indizes der Antworten (ab Gruppe B gemischt); Zuordnung und Lueckentext ->
     wahl_liste, gemischt, wenn die Frage es vorsieht. Auf Papier auch in Gruppe A, sonst stuende die Loesung in der Reihenfolge da;
     ohne „Antworten mischen“ im Test haben alle Gruppen dieselbe Reihenfolge."""
-    if t["typ"] == "multichoice":
+    if t["typ"] == "multichoice" or (t["typ"] == "berechnet" and "auswahl" in t["daten"]):
         return _antworten(pid, t, druck, v)
+    if t["typ"] == "anordnung":     # Elemente immer gemischt (wie in Moodle), nie in der richtigen Reihenfolge
+        n = len(t["daten"].get("elemente", []))
+        liste = list(range(n))
+        z = _zufall(pid, "ordnung", v if druck["mischen"] else 0, t["id"])
+        for _ in range(10):
+            z.shuffle(liste)
+            if liste != list(range(n)) or n < 2:
+                break
+        return liste
     if t["typ"] not in ("zuordnung", "lueckentext"):
         return None
     liste = wahl_liste(t)
@@ -619,6 +663,14 @@ def loesung(a, t, env, fehler, baeume, texte, reihe=None):
                 gerundet = formel.zahl_text(env2[letzte["name"]], d.get("stellen", 4), d.get("stellenart", "signifikant"))
                 aus["zeilen"].append("Mit Ersatzwert %s: %s = %s %s" % (mit, letzte["name"], gerundet, letzte.get("einheit", "")))
                 aus["hinweis"] += "; mit Ersatzwert %s %s ebenfalls richtig" % (gerundet, letzte.get("einheit", ""))
+        if d.get("auswahl"):
+            werte = auswahl_texte(a, t, env)
+            au = d["auswahl"]
+            reihe = reihe if reihe is not None else list(range(len(werte)))
+            richtige = ["%s %s" % (_mc_zeichen(au.get("nummerierung", "abc"), pos) or "•", werte[i])
+                        for pos, i in enumerate(reihe) if au["antworten"][i]["anteil"] > 0]
+            aus["kurz"] = ", ".join(richtige)
+            aus["hinweis"] = "Richtig: " + ", ".join(richtige)
     elif t["typ"] == "berechnet":
         for ant in d.get("antworten", []):
             if ant.get("anteil", 0) <= 0:
@@ -646,6 +698,13 @@ def loesung(a, t, env, fehler, baeume, texte, reihe=None):
             frage = fragen.nur_text(_einsetzen(x["frage"], texte)) or "(Bild)"
             aus["zeilen"].append("%d. %s → %s) %s" % (i, frage if len(frage) <= 60 else frage[:58] + " …", z, x["antwort"]))
         aus["kurz"] = " ".join(kurz)
+    elif t["typ"] == "anordnung":
+        elemente = d.get("elemente", [])
+        reihe = reihe if reihe is not None else list(range(len(elemente)))
+        for i, x in enumerate(elemente, 1):
+            aus["zeilen"].append("%d. %s" % (i, fragen.nur_text(_einsetzen(x, texte)) or "(Bild)"))
+        aus["kurz"] = " ".join(str(i + 1) for i in reihe)
+        aus["hinweis"] = "Nummern auf dem Blatt von oben nach unten: " + " · ".join(str(i + 1) for i in reihe)
     elif t["typ"] == "lueckentext":
         woerter = fragen.luecken_woerter(t["text"])
         ziehen = d.get("darstellung") == "ziehen"

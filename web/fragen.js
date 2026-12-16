@@ -12,9 +12,10 @@ const Fragen = (() => {
   let ort = null;
 
   const TYP = { multichoice: 'Multiple Choice', numerisch: 'Numerisch', berechnet: 'Berechnet', freitext: 'Freitext', wahrfalsch: 'Wahr/Falsch',
-    zuordnung: 'Zuordnung', lueckentext: 'Lückentext', roh: 'aus Moodle' };
-  const NEU = ['multichoice', 'wahrfalsch', 'zuordnung', 'lueckentext', 'numerisch', 'berechnet', 'freitext'];
-  const UMWANDELBAR = ['truefalse', 'match', 'gapselect', 'ddwtos'];   // Moodle-Typen, die „aus Moodle“ bearbeitbar werden koennen
+    zuordnung: 'Zuordnung', lueckentext: 'Lückentext', anordnung: 'Anordnung', berechnet_mc: 'Berechnete MC', roh: 'aus Moodle' };
+  const NEU = ['multichoice', 'wahrfalsch', 'zuordnung', 'lueckentext', 'anordnung', 'numerisch', 'berechnet', 'berechnet_mc', 'freitext'];
+  const UMWANDELBAR = ['truefalse', 'match', 'gapselect', 'ddwtos', 'ordering'];
+  const typArt = t => (t.typ === 'berechnet' && t.daten && t.daten.auswahl ? 'berechnet_mc' : t.typ);   // berechnete MC = berechnet mit Antwortliste   // Moodle-Typen, die „aus Moodle“ bearbeitbar werden koennen
   const RM = ['rm_richtig', 'rm_teilweise', 'rm_falsch'];             // Moodle-Rueckmeldungen: nur durchreichen
   const rueckmeldungen = d => Object.fromEntries(RM.filter(k => d[k]).map(k => [k, d[k]]));
   const VORSATZ = { p: 1e12, n: 1e9, 'µ': 1e6, m: 1e3, '': 1, k: 1e-3, M: 1e-6, G: 1e-9 };
@@ -256,7 +257,7 @@ const Fragen = (() => {
         el('span', { class: 'fr-a-text' }, el('b', { text: a.name }), a.vorschau ? el('span', { class: 'leise klein', text: a.vorschau }) : null),
         el('span', { class: 'fr-a-chips' },
           a.teile > 1 ? el('span', { class: 'chip blau', text: a.teile + ' Teile' }) : null,
-          [...new Set(a.typen)].map(t => el('span', { class: 'chip' + (t === 'berechnet' ? ' blau' : t === 'roh' ? ' lila' : ''), text: TYP[t] || t })),
+          [...new Set(a.typen)].map(t => el('span', { class: 'chip' + (t === 'berechnet' || t === 'berechnet_mc' ? ' blau' : t === 'roh' ? ' lila' : ''), text: TYP[t] || t })),
           !a.teile ? el('span', { class: 'chip', text: 'Beschreibung' }) : null,
           a.bilder ? el('span', { class: 'chip', text: a.bilder + ' Bild' + (a.bilder > 1 ? 'er' : '') }) : null,
           a.hinweise.map(h => el('span', { class: 'chip gelb', text: h })),
@@ -312,6 +313,7 @@ const Fragen = (() => {
     const t = { id: null, typ, name: '', text: '', punkte: 1, abzug: typ === 'freitext' ? 0 : typ === 'wahrfalsch' ? 1 : v.abzug, feedback: '', daten: {} };
     if (typ === 'wahrfalsch') t.daten = { richtig: true, feedback_wahr: '', feedback_falsch: '' };
     if (typ === 'zuordnung') t.daten = { mischen: true, paare: [0, 1, 2].map(() => ({ frage: '', antwort: '' })), ablenker: [] };
+    if (typ === 'anordnung') t.daten = { elemente: ['', '', ''], bewertung: 'ABSOLUTE_POSITION', layout: 'VERTICAL', auswahl: 'ALL', anzahl: 0, nummerierung: 'none' };
     if (typ === 'lueckentext') t.daten = { darstellung: 'auswahl', mischen: true, unbegrenzt: false, gruppen: [], ablenker: [] };
     if (typ === 'multichoice') t.daten = { einzeln: true, mischen: true, nummerierung: 'abc',
       antworten: [0, 1, 2, 3].map(i => ({ text: '', anteil: i === 0 ? 100 : 0, feedback: '' })) };
@@ -319,6 +321,12 @@ const Fragen = (() => {
       einheiten: [], anzeige: 'auswahl', einheit_abzug: v.einheit_abzug, einheit_bewertung: 1, einheit_links: false };
     if (typ === 'berechnet') t.daten = { zeilen: [{ name: 'Ergebnis', formel: '', einheit: '' }], toleranz: v.toleranz, toleranzart: v.toleranzart,
       stellen: v.stellen, stellenart: v.stellenart, einheiten: [], anzeige: 'auswahl', einheit_abzug: v.einheit_abzug, einheit_bewertung: 1, einheit_links: false };
+    if (typ === 'berechnet_mc') {
+      t.typ = 'berechnet';
+      t.daten = { zeilen: [{ name: 'Ergebnis', formel: '', einheit: '' }], toleranz: v.toleranz, toleranzart: v.toleranzart, stellen: v.stellen, stellenart: v.stellenart,
+        auswahl: { einzeln: true, mischen: true, nummerierung: 'abc', antworten: [{ formel: 'Ergebnis', anteil: 100, einheit: '', feedback: '' },
+          { formel: '', anteil: 0, einheit: '', feedback: '' }, { formel: '', anteil: 0, einheit: '', feedback: '' }] } };
+    }
     if (typ === 'freitext') t.daten = { format: 'editor', pflicht: true, zeilen: 10, anhaenge: 0, bewertungshinweis: '', vorlage: '' };
     return t;
   }
@@ -356,7 +364,7 @@ const Fragen = (() => {
         a.text ? ansicht(a.text) : null,
         a.teile.map((t, i) => el('div', { class: 'fr-teil-ansicht' },
           el('div', { class: 'zeile' }, a.teile.length > 1 ? el('span', { class: 'fr-bu', text: String.fromCharCode(65 + i) }) : null,
-            el('span', { class: 'chip', text: TYP[t.typ] }), el('span', { class: 'leise rechts', text: zahlText(t.punkte) + ' P.' })),
+            el('span', { class: 'chip', text: TYP[typArt(t)] }), el('span', { class: 'leise rechts', text: zahlText(t.punkte) + ' P.' })),
           ansicht(t.text)))),
       speichern: () => kopieren(Object.assign({ darf: false }, a)) });
   }
@@ -452,7 +460,7 @@ const Fragen = (() => {
 
   // Editor einer Teilaufgabe: { element, punkte, setzeKopf(buchstabe, menue), wert() }
   function teilEditor(t, R) {
-    const typWahl = t.id ? null : el('select', {}, NEU.map(x => el('option', { value: x, text: TYP[x], selected: x === t.typ ? true : null })));
+    const typWahl = t.id ? null : el('select', {}, NEU.map(x => el('option', { value: x, text: TYP[x], selected: x === typArt(t) ? true : null })));
     const text = t.typ === 'roh' ? null : editor(t.text, { platzhalter: 'Fragetext' });
     const punkte = el('input', { type: 'text', inputmode: 'decimal', value: zahlText(t.punkte), class: 'fr-zahl', 'aria-label': 'Punkte' });
     const kopf = el('div', { class: 'fr-teil-kopf' });
@@ -492,7 +500,7 @@ const Fragen = (() => {
       rechner: () => (typDaten.rechenDaten ? typDaten : null),
       setzeKopf(buchstabe, menue) {
         L.setzen(kopf, buchstabe ? el('span', { class: 'fr-bu', text: buchstabe }) : null,
-          typWahl ? L.feld('Fragetyp', typWahl) : el('span', { class: 'chip' + (t.typ === 'berechnet' ? ' blau' : ''), text: TYP[t.typ] }),
+          typWahl ? L.feld('Fragetyp', typWahl) : el('span', { class: 'chip' + (t.typ === 'berechnet' ? ' blau' : ''), text: TYP[typArt(t)] }),
           el('label', { class: 'fr-punkte' }, 'Punkte', punkte),
           menue.some(Boolean) ? el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Teilaufgabe verschieben oder entfernen',
             onclick: ev => L.menue(ev, 'Teilaufgabe', menue) }, L.symbol('mehr')) : null);
@@ -510,6 +518,7 @@ const Fragen = (() => {
     if (t.typ === 'wahrfalsch') return wfFelder(t.daten);
     if (t.typ === 'zuordnung') return zuordnungFelder(t.daten);
     if (t.typ === 'lueckentext') return lueckeFelder(t.daten, text);
+    if (t.typ === 'anordnung') return anordnungFelder(t.daten);
     if (t.typ === 'numerisch') return numFelder(t.daten);
     if (t.typ === 'freitext') return freitextFelder(t.daten);
     if (t.typ === 'berechnet' && t.daten.zeilen) return berechnetFelder(t.daten, R);
@@ -630,6 +639,48 @@ const Fragen = (() => {
         sichern();
         return Object.assign({ mischen: mischen.checked, paare: paare.filter(x => x.frage || String(x.antwort).trim()),
           ablenker: ablenker.map(w => w.trim()).filter(Boolean) }, rueckmeldungen(d));
+      },
+    };
+  }
+
+  // Anordnung (Moodle „ordering“): Elemente in der richtigen Reihenfolge eingeben, Moodle und der Papiertest mischen sie
+  const ANORDNUNG_BEWERTUNG = [['ABSOLUTE_POSITION', 'Jedes Element an der richtigen Stelle zählt'],
+    ['RELATIVE_NEXT_EXCLUDE_LAST', 'Jeder richtige Nachfolger zählt'], ['ALL_OR_NOTHING', 'Alles oder nichts']];
+  function anordnungFelder(d) {
+    const elemente = (d.elemente && d.elemente.length ? d.elemente : ['', '', '']).slice();
+    const ort = el('div', { class: 'fr-antworten' });
+    let editoren = [];
+    const sichern = () => { editoren.forEach((ed, i) => { elemente[i] = ed.wert(); }); };
+    const bewertung = el('select', { 'aria-label': 'Bewertung' }, ANORDNUNG_BEWERTUNG.map(([w, t]) => el('option', { value: w, text: t })),
+      ANORDNUNG_BEWERTUNG.some(([w]) => w === d.bewertung) || !d.bewertung ? null : el('option', { value: d.bewertung, text: 'aus Moodle: ' + d.bewertung }));
+    bewertung.value = d.bewertung || 'ABSOLUTE_POSITION';
+    const schieben = (i, j) => { sichern(); elemente.splice(j, 0, elemente.splice(i, 1)[0]); zeichnen(); };
+    const zeichnen = () => {
+      editoren = [];
+      L.setzen(ort, elemente.map((x, i) => {
+        const ed = editor(x, { klein: true, platzhalter: 'Element ' + (i + 1) });
+        editoren.push(ed);
+        return el('div', { class: 'fr-ordnung' }, el('span', { class: 'fr-nr', text: (i + 1) + '.' }), ed.element,
+          el('span', { class: 'fr-ordnung-knoepfe' },
+            el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Nach oben', disabled: i === 0 ? true : null, onclick: () => schieben(i, i - 1) }, L.symbol('hoch_pfeil')),
+            el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Nach unten', disabled: i === elemente.length - 1 ? true : null, onclick: () => schieben(i, i + 1) }, L.symbol('runter_pfeil')),
+            el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Element entfernen', disabled: elemente.length <= 2 ? true : null,
+              onclick: () => { sichern(); elemente.splice(i, 1); zeichnen(); } }, L.symbol('muell'))));
+      }));
+    };
+    zeichnen();
+    return {
+      element: el('div', { class: 'stapel', style: 'gap:8px' },
+        el('div', { class: 'fr-label', text: 'Elemente in der richtigen Reihenfolge' }), ort,
+        el('div', { class: 'zeile' }, el('button', { type: 'button', onclick: () => { sichern(); elemente.push(''); zeichnen(); editoren[editoren.length - 1].feld.focus(); } },
+          L.symbol('plus'), 'Element')),
+        L.feld('Bewertung', bewertung),
+        el('p', { class: 'leise klein', text: 'Moodle mischt die Elemente, die Lernenden ziehen sie in die richtige Reihenfolge. '
+          + 'Auf Papier stehen sie gemischt untereinander, davor ein Kästchen für die Nummer.' })),
+      wert: () => {
+        sichern();
+        return Object.assign({ elemente: elemente.filter(x => x && x.replace(/<[^>]*>|&nbsp;|\s/g, '') || /<img/.test(x || '')), bewertung: bewertung.value,
+          layout: d.layout || 'VERTICAL', auswahl: d.auswahl || 'ALL', anzahl: d.anzahl || 0, nummerierung: d.nummerierung || 'none' }, rueckmeldungen(d));
       },
     };
   }
@@ -1027,6 +1078,7 @@ const Fragen = (() => {
     tastenKnopf.addEventListener('click', () => { tastenAn = !tastenAn; merken('tasten', tastenAn ? '1' : '0'); tastenKnopf.setAttribute('aria-pressed', tastenAn ? 'true' : 'false'); tasten.element.hidden = !tastenAn; });
     tasten.element.hidden = !tastenAn;
     const freierName = () => { let k = 1; const n = R.zeilenNamen(); while (n.includes('Z' + k)) k++; return 'Z' + k; };
+    const mc = d.auswahl ? auswahlFelder(d.auswahl, () => zeilen[zeilen.length - 1], R) : null;
 
     // Ersatzwerte: wer ein frueheres Ergebnis (z. B. I_B aus a) nicht hat, rechnet mit einem Ersatzwert weiter
     const ersatz = (d.ersatz || []).map(e => ({ name: e.name, formel: e.formel === e.name ? '' : e.formel, stellen: e.stellen ?? 2, einheit: e.einheit || '' }));
@@ -1181,15 +1233,18 @@ const Fragen = (() => {
           zeilen.splice(zeilen.length - 1, 0, { name: freierName(), formel: '', einheit: '' }); zeichnen(); R.aendern(); felder[zeilen.length - 2].focus();
         } }, L.symbol('plus'), 'Zwischenergebnis')),
         tasten.element, moodleOrt,
-        el('div', { class: 'fr-drei' },
-          L.feld('Ergebnis runden auf', el('span', { class: 'zeile' }, stellen, stellenArt), 'Bewertung und Anzeige in Moodle, Lösung im Papiertest.'),
-          tol.feld, L.feld('Einheit', einh.anzeige)),
-        einh.element, tol.hinweis, probeOrt, ersatzOrt),
+        mc ? [el('div', { class: 'fr-drei' }, L.feld('Antworten runden auf', el('span', { class: 'zeile' }, stellen, stellenArt), 'So erscheinen die Werte in Moodle und auf Papier.')),
+          mc.element, probeOrt]
+          : [el('div', { class: 'fr-drei' },
+            L.feld('Ergebnis runden auf', el('span', { class: 'zeile' }, stellen, stellenArt), 'Bewertung und Anzeige in Moodle, Lösung im Papiertest.'),
+            tol.feld, L.feld('Einheit', einh.anzeige)),
+          einh.element, tol.hinweis, probeOrt, ersatzOrt]),
       rechenDaten: () => {
         let tw = {};
         try { tw = tol.wert(); } catch (e) { /* ungueltige Toleranz: Vorgabe */ }
         return Object.assign({ zeilen: zeilen.map(z => ({ name: z.name, formel: z.formel, einheit: z.einheit || '' })), stellen: Number(stellen.value) || 0,
-          stellenart: stellenArt.value, ersatz: ersatz.filter(e => e.name).map(e => ({ name: e.name, formel: e.formel || e.name, stellen: e.stellen, einheit: e.einheit })) }, tw);
+          stellenart: stellenArt.value, ersatz: mc ? [] : ersatz.filter(e => e.name).map(e => ({ name: e.name, formel: e.formel || e.name, stellen: e.stellen, einheit: e.einheit })),
+          auswahl: mc ? mc.rechenDaten() : undefined }, tw);
       },
       zeigen(res) {
         letzte = res;
@@ -1198,14 +1253,92 @@ const Fragen = (() => {
         zeilen.forEach((z, i) => ausgabeFuellen(i));
         L.setzen(moodleOrt, res.moodle ? [el('span', { class: 'leise klein', text: 'Für Moodle: ' }), el('code', { class: 'fr-formel', text: res.moodle })] : null);
         probeZeichnen();
+        if (mc) mc.zeigen(res);
         if (!einh.element.contains(document.activeElement)) einh.zeichnen();
       },
-      wert: () => Object.assign({ zeilen: zeilen.map(z => ({ name: z.name, formel: z.formel, einheit: z.einheit || '' })),
+      wert: () => mc ? { zeilen: zeilen.map(z => ({ name: z.name, formel: z.formel, einheit: z.einheit || '' })), stellen: Number(stellen.value),
+        stellenart: stellenArt.value, toleranz: d.toleranz ?? 1, toleranzart: d.toleranzart || 'relativ', auswahl: mc.wert() } : Object.assign({ zeilen: zeilen.map(z => ({ name: z.name, formel: z.formel, einheit: z.einheit || '' })),
         stellen: Number(stellen.value), stellenart: stellenArt.value,
         ersatz: ersatz.filter(e => e.name).map(e => ({ name: e.name, formel: e.formel || e.name, stellen: e.stellen, einheit: e.einheit })) }, tol.wert(), einh.wert()),
     };
-    ersatzZeichnen();
+    if (!mc) ersatzZeichnen();
     return selbst;
+  }
+
+  // Berechnete Multiple Choice: jede Antwort ist eine Formel aus Variablen und Zeilen; Schnellknoepfe fuer typische Fehler
+  const klammer = f => (/^[A-Za-z][A-Za-z0-9_]*$/.test(f) ? f : '(' + f + ')');
+  const SCHNELL = [['×10', f => klammer(f) + '·10'], ['÷10', f => klammer(f) + '/10'], ['×1000', f => klammer(f) + '·1000'],
+    ['÷1000', f => klammer(f) + '/1000'], ['Kehrwert', f => '1/' + klammer(f)]];
+  function auswahlFelder(a, ergebnisZeile, R) {
+    const antworten = (a.antworten || []).map(x => Object.assign({ einheit: '', feedback: '' }, x));
+    let einzeln = a.einzeln !== false;
+    const mischen = el('input', { type: 'checkbox', checked: a.mischen !== false ? true : null });
+    const ort = el('div', { class: 'fr-antworten' });
+    const meldung = el('div');
+    let ausgaben = [], letzte = null;
+    const gruppe = 'bmc' + Math.random().toString(36).slice(2);
+    const artKnopf = el('div', { class: 'segment', role: 'group', 'aria-label': 'Richtige Antworten' });
+    const artZeichnen = () => L.setzen(artKnopf, [[true, 'Eine richtig'], [false, 'Mehrere richtig']].map(([w, t]) =>
+      el('button', { type: 'button', 'aria-pressed': einzeln === w ? 'true' : 'false', onclick: () => { einzeln = w; if (w) einzelnMachen(); artZeichnen(); zeichnen(); } }, t)));
+    const einzelnMachen = () => { let erste = true; antworten.forEach(x => { if (x.anteil > 0 && erste) { x.anteil = 100; erste = false; } else x.anteil = 0; }); };
+    const einheitVon = x => x.einheit || (ergebnisZeile().einheit || '');
+    const ergebnisName = () => ergebnisZeile().name || 'Ergebnis';
+    const fuellen = () => {
+      const liste = (letzte && letzte.auswahl) || [];
+      antworten.forEach((x, i) => {
+        const o = ausgaben[i], e = liste[i];
+        if (!o) return;
+        if (!x.formel.trim()) return L.setzen(o, el('span', { class: 'leise klein', text: 'Formel, z. B. ' + ergebnisName() + '·10' }));
+        L.setzen(o, !e ? null : e.fehler ? el('span', { class: 'fm-fehler', text: e.fehler })
+          : e.text ? el('span', { class: 'fm-wert' }, '= ', el('b', { text: e.text }), einheitVon(x) ? ' ' + einheitVon(x) : '', el('span', { class: 'leise' }, ' (Satz ' + (R.satz + 1) + ')')) : null);
+      });
+      const gleich = (letzte && letzte.auswahl_gleich) || [];
+      L.setzen(meldung, gleich.length ? el('div', { class: 'banner warnung' }, 'Zwei Antworten ergeben denselben Wert in Wertesatz ' + gleich.slice(0, 8).join(', ')
+        + (gleich.length > 8 ? ' …' : '') + '. So kann Moodle sie nicht unterscheiden: eine falsche Antwort ändern oder mehr Stellen.') : null);
+    };
+    const zeichnen = () => {
+      ausgaben = [];
+      L.setzen(ort, antworten.map((x, i) => {
+        const richtig = el('input', { type: einzeln ? 'radio' : 'checkbox', name: einzeln ? gruppe : null, checked: x.anteil > 0 ? true : null, 'aria-label': 'Antwort ' + (i + 1) + ' ist richtig',
+          onchange: ev => {
+            if (einzeln) antworten.forEach((y, k) => { y.anteil = k === i ? 100 : 0; });
+            else x.anteil = ev.target.checked ? 100 : 0;
+            zeichnen();
+          } });
+        const formel = el('input', { type: 'text', value: x.formel, class: 'fm-ein', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off',
+          'aria-label': 'Formel Antwort ' + (i + 1), oninput: ev => { x.formel = ev.target.value; R.aendern(); } });
+        const einheit = el('input', { type: 'text', value: x.einheit, class: 'fm-einheit-ein', 'aria-label': 'Einheit Antwort ' + (i + 1),
+          placeholder: ergebnisZeile().einheit || 'Einheit', oninput: ev => { x.einheit = ev.target.value.trim(); R.aendern(); } });
+        const aus = el('div', { class: 'fm-ausgabe' });
+        ausgaben.push(aus);
+        return el('div', { class: 'fm-zeile' + (x.anteil > 0 ? ' ergebnis' : '') },
+          el('div', { class: 'fm-eingabe' }, el('label', { class: 'fr-richtig', title: 'richtig' }, richtig), formel, einheit,
+            el('button', { type: 'button', class: 'fr-mini', 'aria-label': 'Antwort entfernen', disabled: antworten.length <= 2 ? true : null,
+              onclick: () => { antworten.splice(i, 1); if (einzeln && !antworten.some(y => y.anteil > 0)) antworten[0].anteil = 100; zeichnen(); R.aendern(); } }, L.symbol('muell'))),
+          aus);
+      }));
+      fuellen();
+    };
+    const dazu = f => { if (antworten.length >= 10) return L.meldung('Höchstens 10 Antworten.', true);
+      const leer = antworten.find(x => !x.formel.trim() && !(x.anteil > 0));
+      if (leer) leer.formel = f; else antworten.push({ formel: f, anteil: 0, einheit: '', feedback: '' });
+      zeichnen(); R.aendern(); };
+    artZeichnen();
+    zeichnen();
+    return {
+      element: el('div', { class: 'stapel', style: 'gap:8px' },
+        el('div', { class: 'zeile' }, el('span', { class: 'fr-label', text: 'Antworten' }), artKnopf,
+          el('span', { class: 'leise klein', text: 'Jede Antwort ist eine Formel. Der Haken markiert die richtige.' })),
+        ort, meldung,
+        el('div', { class: 'zeile fm-chips' }, el('button', { type: 'button', onclick: () => dazu('') }, L.symbol('plus'), 'Antwort'),
+          el('span', { class: 'leise klein', text: 'Typische Fehler:' }),
+          SCHNELL.map(([t, f]) => el('button', { type: 'button', class: 'chip', title: 'Falsche Antwort ' + f(ergebnisName()), onclick: () => dazu(f(ergebnisName())) }, t))),
+        el('label', { class: 'zeile' }, mischen, 'Antworten mischen')),
+      rechenDaten: () => antworten.map(x => ({ formel: x.formel, einheit: einheitVon(x) })),
+      zeigen(res) { letzte = res; fuellen(); },
+      wert: () => ({ einzeln, mischen: mischen.checked, nummerierung: a.nummerierung || 'abc',
+        antworten: antworten.filter(x => x.formel.trim()).map(x => ({ formel: x.formel.trim(), anteil: x.anteil, einheit: einheitVon(x), feedback: x.feedback || '' })) }),
+    };
   }
 
   // --- Standardwerte ---

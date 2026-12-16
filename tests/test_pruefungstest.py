@@ -472,6 +472,56 @@ class Stufe4a(Basis):
         self.assertEqual(pruefungstest.reihe(self.pid, zo, druck, 1), ["Schalten", "Verarbeiten", "Erfassen", "Antreiben", "Speichern von Energie"])
 
 
+class Stufe4b(Basis):
+    """Anordnung und berechnete Multiple Choice auf Papier (0.44.0)."""
+    ELEMENTE = ["Sichtprüfung", "Isolationsmessung", "Spannung zuschalten", "Funktionsprüfung"]
+
+    def setUp(self):
+        super().setUp()
+        with db.transaktion(self.con):
+            self.an = fragen.aufgabe_speichern(self.con, self.k, {"kategorie_id": self.kat, "name": "Inbetriebnahme", "teile": [
+                {"typ": "anordnung", "text": "<p>Bringen Sie die Schritte in die richtige Reihenfolge.</p>", "punkte": 2,
+                 "daten": {"elemente": self.ELEMENTE}}]})
+            self.mc = fragen.aufgabe_speichern(self.con, self.k, {"kategorie_id": self.kat, "name": "Strom", "rechnung": {
+                "variablen": [{"name": "U", "von": 10, "bis": 30, "stellen": 0}, {"name": "R", "von": 100, "bis": 500, "stellen": 0}],
+                "saetze": [{"U": 12, "R": 120}, {"U": 24, "R": 480}], "winkel": "grad"}, "teile": [
+                {"typ": "berechnet", "text": "<p>{R} Ω an {U} V. Strom?</p>", "punkte": 2, "daten": {
+                    "zeilen": [{"name": "I", "formel": "U/R", "einheit": "A"}], "stellen": 3, "stellenart": "signifikant",
+                    "auswahl": {"antworten": [{"formel": "I", "anteil": 100}, {"formel": "U·R", "einheit": "W"}, {"formel": "I·1000"}]}}}]})
+
+    def text(self, pdf):
+        from pypdf import PdfReader
+        return "\n".join(s.extract_text() for s in PdfReader(io.BytesIO(pdf)).pages)
+
+    def test_papier(self):
+        self.speichern(eintraege=[{"art": "aufgabe", "aufgabe_id": x} for x in (self.an, self.mc)],
+                       druck={"varianten": 2, "mischen": True, "deckblatt": False})
+        an = fragen.aufgabe_holen(self.con, self.k, self.an)["teile"][0]
+        druck = pruefungstest.holen(self.con, self.k, self.pid)["druck"]
+        ra, rb = (pruefungstest.reihe(self.pid, an, druck, v) for v in (0, 1))
+        self.assertEqual(sorted(ra), [0, 1, 2, 3])
+        self.assertNotEqual(ra, [0, 1, 2, 3])                 # nie schon richtig sortiert
+        self.assertEqual(ra, pruefungstest.reihe(self.pid, an, dict(druck, mischen=False), 5))
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "test", "A")
+        a = self.text(pdf)
+        self.assertIn("Tragen Sie die richtige Reihenfolge", a)
+        lage = [a.index(self.ELEMENTE[i]) for i in ra]
+        self.assertEqual(lage, sorted(lage))                  # in der gemischten Reihenfolge untereinander
+        self.assertIn("0,1 A", a)                             # Werte aus Wertesatz 1: 12 V / 120 Ω
+        self.assertIn("1440 W", a)
+        self.assertIn("100 A", a)
+        self.assertNotIn("{", a)
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "loesung", "A")
+        l = self.text(pdf)
+        self.assertIn("1. Sichtprüfung", l)
+        self.assertIn("Nummern auf dem Blatt von oben nach unten: " + " · ".join(str(i + 1) for i in ra), l)
+        mc = fragen.aufgabe_holen(self.con, self.k, self.mc)["teile"][0]
+        r = pruefungstest.reihe(self.pid, mc, druck, 0)
+        self.assertIn("Richtig: %s. 0,1 A" % "abc"[r.index(0)], l)
+        pdf, _ = pruefungstest.papier_pdf(self.con, self.k, self.pid, "liste")
+        self.assertIn(" ".join(str(i + 1) for i in ra), self.text(pdf))
+
+
 class Latex(unittest.TestCase):
     def test_latex(self):
         self.assertEqual(pruefungstest_pdf.latex(r"R_1 = \frac{U}{I}"), "R<sub>1</sub> = U/I")

@@ -9,7 +9,7 @@ import unittest
 import xml.etree.ElementTree as ET
 import zlib
 
-from app import db, fragen, fragen_moodle, grunddaten, konten
+from app import db, formel, fragen, fragen_moodle, grunddaten, konten
 
 
 def png(breite=4, hoehe=3):
@@ -555,7 +555,168 @@ class Stufe4a(Basis):
         q = ET.fromstring(XML_4A.encode()).find("question[@type='ddwtos']")
         with db.transaktion(self.con):
             self.con.execute("UPDATE aufgabe_teil SET typ = 'roh', daten = ? WHERE aufgabe_id = ?",
-                             (json.dumps({"moodle_typ": "ordering", "xml": ET.tostring(q, encoding="unicode").replace("ddwtos", "ordering")}), aid))
+                             (json.dumps({"moodle_typ": "ddmarker", "xml": ET.tostring(q, encoding="unicode").replace("ddwtos", "ddmarker")}), aid))
         tid = fragen.aufgabe_holen(self.con, self.k, aid)["teile"][0]["id"]
         with self.assertRaisesRegex(fragen.FragenFehler, "noch nicht umwandeln"):
             fragen_moodle.umwandeln(self.con, self.k, tid)
+
+
+XML_4B = """<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="category"><category><text>$course$/top/Lernfeld 07/Ablauf</text></category></question>
+  <question type="ordering">
+    <name><text>Inbetriebnahme</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Bringen Sie die Schritte in die richtige Reihenfolge.</p>]]></text></questiontext>
+    <defaultgrade>3</defaultgrade>
+    <layouttype>VERTICAL</layouttype><selecttype>ALL</selecttype><selectcount>0</selectcount>
+    <gradingtype>RELATIVE_NEXT_EXCLUDE_LAST</gradingtype><showgrading>SHOW</showgrading><numberingstyle>none</numberingstyle>
+    <correctfeedback format="html"><text>Gut.</text></correctfeedback>
+    <answer fraction="3" format="html"><text><![CDATA[<p>Spannung zuschalten</p>]]></text></answer>
+    <answer fraction="1" format="html"><text>Sichtprüfung</text></answer>
+    <answer fraction="2" format="html"><text><![CDATA[Isolationsmessung <b>500 V</b>]]></text></answer>
+    <answer fraction="4" format="html"><text>Funktionsprüfung</text></answer>
+  </question>
+  <question type="ordering">
+    <name><text>Alt</text></name>
+    <questiontext format="html"><text>Alte Zahlen</text></questiontext>
+    <layouttype>0</layouttype><selecttype>0</selecttype><gradingtype>-1</gradingtype>
+    <answer fraction="1" format="html"><text>eins</text></answer>
+    <answer fraction="2" format="html"><text>zwei</text></answer>
+  </question>
+  <question type="calculatedmulti">
+    <name><text>Strom</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Ein Widerstand mit {R} Ω liegt an {U} V. Wie groß ist der Strom?</p>]]></text></questiontext>
+    <defaultgrade>2</defaultgrade>
+    <synchronize>0</synchronize><single>1</single><answernumbering>abc</answernumbering><shuffleanswers>1</shuffleanswers>
+    <answer fraction="100"><text>{={U}/{R}} A</text><tolerance>0.01</tolerance><tolerancetype>1</tolerancetype>
+      <correctanswerformat>2</correctanswerformat><correctanswerlength>3</correctanswerlength><feedback format="html"><text>Richtig</text></feedback></answer>
+    <answer fraction="0"><text>{={U}*{R}} A</text><tolerance>0.01</tolerance><tolerancetype>1</tolerancetype>
+      <correctanswerformat>2</correctanswerformat><correctanswerlength>3</correctanswerlength><feedback format="html"><text></text></feedback></answer>
+    <answer fraction="0"><text>{={R}/{U}} A</text><tolerance>0.01</tolerance><tolerancetype>1</tolerancetype>
+      <correctanswerformat>2</correctanswerformat><correctanswerlength>3</correctanswerlength><feedback format="html"><text></text></feedback></answer>
+    <dataset_definitions>
+      <dataset_definition><status><text>private</text></status><name><text>U</text></name><type>calculated</type>
+        <distribution><text>uniform</text></distribution><minimum><text>10</text></minimum><maximum><text>30</text></maximum>
+        <decimals><text>0</text></decimals><itemcount>2</itemcount>
+        <dataset_items><dataset_item><number>1</number><value>12</value></dataset_item><dataset_item><number>2</number><value>24</value></dataset_item></dataset_items>
+        <number_of_items>2</number_of_items></dataset_definition>
+      <dataset_definition><status><text>private</text></status><name><text>R</text></name><type>calculated</type>
+        <distribution><text>uniform</text></distribution><minimum><text>100</text></minimum><maximum><text>500</text></maximum>
+        <decimals><text>0</text></decimals><itemcount>2</itemcount>
+        <dataset_items><dataset_item><number>1</number><value>120</value></dataset_item><dataset_item><number>2</number><value>480</value></dataset_item></dataset_items>
+        <number_of_items>2</number_of_items></dataset_definition>
+    </dataset_definitions>
+  </question>
+</quiz>"""
+
+
+class Stufe4b(Basis):
+    """Anordnung und berechnete Multiple Choice (0.44.0)."""
+    RECHNUNG = {"variablen": [{"name": "ub", "von": 12, "bis": 24, "stellen": 0}, {"name": "p", "von": 10, "bis": 40, "stellen": 1}],
+                "saetze": [{"ub": 24, "p": 24.0}, {"ub": 12, "p": 18.5}], "winkel": "grad"}
+
+    def neu(self, teile, name="Ablauf", rechnung=None):
+        if not hasattr(self, "kat4b"):
+            self.kat4b = self.kategorie("Ablauf", lf=self.lf7)
+        with db.transaktion(self.con):
+            return fragen.aufgabe_speichern(self.con, self.k, {"kategorie_id": self.kat4b, "name": name, "teile": teile, "rechnung": rechnung})
+
+    def mc(self, antworten, **mehr):
+        d = {"zeilen": [{"name": "I_C", "formel": "p/ub", "einheit": "A"}], "stellen": 3, "stellenart": "signifikant",
+             "auswahl": {"einzeln": True, "antworten": antworten}}
+        d.update(mehr)
+        return {"typ": "berechnet", "text": "<p>Strom bei {p} W und {ub} V?</p>", "punkte": 2, "daten": d}
+
+    def test_anordnung_speichern(self):
+        aid = self.neu([{"typ": "anordnung", "text": "<p>Reihenfolge?</p>", "punkte": 3, "daten": {
+            "elemente": ["<p>Sichtprüfung</p><script>x</script>", "Messen", "Einschalten"], "bewertung": "quatsch"}}])
+        t = fragen.aufgabe_holen(self.con, self.k, aid)["teile"][0]
+        self.assertEqual(t["daten"], {"elemente": ["<p>Sichtprüfung</p>", "Messen", "Einschalten"], "bewertung": "ABSOLUTE_POSITION",
+                                      "layout": "VERTICAL", "auswahl": "ALL", "anzahl": 0, "nummerierung": "none"})
+        self.assertEqual(fragen.aufgaben(self.con, self.k, self.kat4b)[0]["typen"], ["anordnung"])
+        for daten, fehler in (({"elemente": ["a"]}, "mindestens zwei"), ({"elemente": ["a", " "]}, "Element 2 ist leer"),
+                              ({"elemente": ["a", "<b>a</b>"]}, "gleich")):
+            with self.subTest(fehler=fehler), self.assertRaisesRegex(fragen.FragenFehler, fehler):
+                self.neu([{"typ": "anordnung", "text": "x", "daten": daten}], name="Fehler")
+
+    def test_berechnet_mc_speichern(self):
+        aid = self.neu([self.mc([{"formel": "I_C", "anteil": 100}, {"formel": "(I_C)·1000", "anteil": 100}, {"formel": "1/(I_C)", "einheit": "A⁻¹"}])],
+                       rechnung=self.RECHNUNG)
+        t = fragen.aufgabe_holen(self.con, self.k, aid)["teile"][0]
+        self.assertEqual(t["daten"]["auswahl"], {"einzeln": True, "mischen": True, "nummerierung": "abc", "antworten": [
+            {"formel": "I_C", "anteil": 100.0, "einheit": "A", "feedback": ""}, {"formel": "(I_C)·1000", "anteil": 0.0, "einheit": "A", "feedback": ""},
+            {"formel": "1/(I_C)", "anteil": 0.0, "einheit": "A⁻¹", "feedback": ""}]})
+        self.assertNotIn("einheiten", t["daten"])
+        self.assertEqual(fragen.aufgaben(self.con, self.k, self.kat4b)[0]["typen"], ["berechnet_mc"])
+        for antworten, fehler in (([{"formel": "I_C", "anteil": 100}], "mindestens zwei"),
+                                  ([{"formel": "I_C"}, {"formel": "p/ub"}], "richtige Antwort ankreuzen"),
+                                  ([{"formel": "I_C", "anteil": 100}, {"formel": "R·2"}], "weder Variable"),
+                                  ([{"formel": "I_C", "anteil": 100}, {"formel": "p/ub"}], "Wertesatz 1: Antwort 1 und 2 ergeben beide 1 A"),
+                                  ([{"formel": "I_C", "anteil": 100}, {"formel": "1/(ub-24)"}], "Wertesatz 1, Antwort 2: Division durch 0")):
+            with self.subTest(fehler=fehler), self.assertRaisesRegex(fragen.FragenFehler, fehler):
+                self.neu([self.mc(antworten)], name="Fehler", rechnung=self.RECHNUNG)
+        # Vorschau im Editor: Werte der Antworten und gleiche Werte je Satz
+        v = formel.vorschau(self.RECHNUNG, [{"zeilen": [{"name": "I_C", "formel": "p/ub"}], "stellen": 3,
+                                             "auswahl": [{"formel": "I_C", "einheit": "A"}, {"formel": "I_C·1000", "einheit": "A"},
+                                                         {"formel": "p/ub", "einheit": "A"}, {"formel": "R"}]}], 1)
+        t = v["teile"][0]
+        self.assertEqual([x["text"] for x in t["auswahl"]], ["1,54", "1540", "1,54", ""])
+        self.assertIn("weder Variable", t["auswahl"][3]["fehler"])
+        self.assertEqual(t["auswahl_gleich"], [1, 2])
+
+    def test_moodle_hin_und_zurueck(self):
+        with db.transaktion(self.con):
+            r = fragen_moodle.einlesen(self.con, self.k, XML_4B, self.bs)
+        self.assertEqual(r["aufgaben"], 3)
+        kat = {k["name"]: k["id"] for lf in fragen.sammlung(self.con, self.bs) for k in lf["kategorien"]}["Ablauf"]
+        liste = {x["name"]: x for x in fragen.aufgaben(self.con, self.k, kat)}
+        self.assertEqual({n: x["typen"] for n, x in liste.items()}, {"Inbetriebnahme": ["anordnung"], "Alt": ["anordnung"], "Strom": ["berechnet_mc"]})
+        an = fragen.aufgabe_holen(self.con, self.k, liste["Inbetriebnahme"]["id"])["teile"][0]
+        self.assertEqual(an["daten"]["elemente"], ["Sichtprüfung", "Isolationsmessung <b>500 V</b>", "<p>Spannung zuschalten</p>", "Funktionsprüfung"])
+        self.assertEqual((an["daten"]["bewertung"], an["daten"]["rm_richtig"], an["punkte"]), ("RELATIVE_NEXT_EXCLUDE_LAST", "Gut.", 3))
+        alt = fragen.aufgabe_holen(self.con, self.k, liste["Alt"]["id"])["teile"][0]
+        self.assertEqual(alt["daten"]["bewertung"], "ALL_OR_NOTHING")
+        st = fragen.aufgabe_holen(self.con, self.k, liste["Strom"]["id"])
+        self.assertEqual(st["rechnung"]["saetze"], [{"U": 12, "R": 120}, {"U": 24, "R": 480}])
+        d = st["teile"][0]["daten"]
+        self.assertEqual(d["zeilen"], [{"name": "Ergebnis", "formel": "U/R", "einheit": "A"}])
+        self.assertEqual([(x["formel"], x["anteil"], x["einheit"]) for x in d["auswahl"]["antworten"]],
+                         [("Ergebnis", 100.0, "A"), ("U·R", 0.0, "A"), ("R/U", 0.0, "A")])
+        self.assertEqual((d["stellen"], d["stellenart"]), (3, "signifikant"))
+        # Ausgeben und wieder einlesen
+        aus = fragen_moodle.exportieren(self.con, fragen_moodle.kategorie_aufgaben(self.con, kat))
+        q = ET.fromstring(aus.encode())
+        o = q.find("question[@type='ordering']")
+        self.assertEqual([(x.get("fraction"), x.findtext("text")) for x in o.findall("answer")][:2],
+                         [("1.0000000", "Sichtprüfung"), ("2.0000000", "Isolationsmessung <b>500 V</b>")])
+        self.assertEqual((o.findtext("gradingtype"), o.findtext("correctfeedback/text")), ("RELATIVE_NEXT_EXCLUDE_LAST", "Gut."))
+        c = q.find("question[@type='calculatedmulti']")
+        self.assertEqual([x.findtext("text") for x in c.findall("answer")], ["{=({U}/{R})} A", "{={U}*{R}} A", "{={R}/{U}} A"])
+        self.assertEqual((c.findtext("single"), len(c.findall("dataset_definitions/dataset_definition"))), ("1", 2))
+        v = fragen_moodle.pruefen(self.con, aus, self.bs)
+        self.assertEqual((v["fragen"], v["doppelt"]), (3, 3))
+        with db.transaktion(self.con):
+            fragen_moodle.einlesen(self.con, self.k, aus.replace("Lernfeld 07/Ablauf", "Lernfeld 07/Zurueck"), self.bs)
+        kat2 = {k["name"]: k["id"] for lf in fragen.sammlung(self.con, self.bs) for k in lf["kategorien"]}["Zurueck"]
+        zurueck = {x["name"]: x["typen"] for x in fragen.aufgaben(self.con, self.k, kat2)}
+        self.assertEqual(zurueck, {"Inbetriebnahme": ["anordnung"], "Alt": ["anordnung"], "Strom": ["berechnet_mc"]})
+
+    def test_mehrere_mc_in_einer_aufgabe(self):
+        aid = self.neu([self.mc([{"formel": "I_C", "anteil": 100}, {"formel": "I_C·10"}]),
+                        dict(self.mc([{"formel": "I_B", "anteil": 100}, {"formel": "I_C"}]),
+                             daten={"zeilen": [{"name": "I_B", "formel": "I_C/150", "einheit": "A"}], "stellen": 2,
+                                    "auswahl": {"antworten": [{"formel": "I_B", "anteil": 100}, {"formel": "I_C"}]}})], rechnung=self.RECHNUNG)
+        q = ET.fromstring(fragen_moodle.exportieren(self.con, [aid]).encode())
+        texte = [x.findtext("text") for x in q.findall("question[@type='calculatedmulti']/answer")]
+        self.assertRegex(" ".join(texte[2:]), r"^\{=\(\(\{p_lk\w+\}/\{ub_lk\w+\}\)/150\)\} A \{=\(\{p_lk\w+\}/\{ub_lk\w+\}\)\} A$")
+
+    def test_umwandeln_ordering(self):
+        q = ET.fromstring(XML_4B.encode()).find("question[@type='ordering']")
+        aid = self.neu([{"typ": "anordnung", "text": "x", "daten": {"elemente": ["a", "b"]}}], name="Roh")
+        with db.transaktion(self.con):
+            self.con.execute("UPDATE aufgabe_teil SET typ = 'roh', daten = ? WHERE aufgabe_id = ?",
+                             (json.dumps({"moodle_typ": "ordering", "xml": ET.tostring(q, encoding="unicode")}), aid))
+        tid = fragen.aufgabe_holen(self.con, self.k, aid)["teile"][0]["id"]
+        with db.transaktion(self.con):
+            r = fragen_moodle.umwandeln(self.con, self.k, tid)
+        self.assertEqual((r["teil"]["typ"], r["teil"]["daten"]["elemente"][0]), ("anordnung", "Sichtprüfung"))
