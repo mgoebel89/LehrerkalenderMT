@@ -3,7 +3,8 @@
 // Monatsspalten, je Tag eine Zeile. Ferien, Feiertage und Wochenende grau; Termine (dienstlich, privat, Kalender-Abos,
 // ohne Merker) und Pruefungen: der erste Eintrag als Kurztext, weitere als "+2", alles im Tooltip; mehrtaegige Termine
 // mit Balken. Klick auf einen Tag: Menue mit "Woche öffnen", "Termin eintragen" und den Eintraegen des Tages.
-// PDF: ein Halbjahr auf einer A4-Seite quer, private Termine nur mit Haken.
+// PDF: ein Halbjahr auf einer A4-Seite quer. Der Haken "private Termine zeigen" gilt fuer Bildschirm und PDF (0.46.2),
+// das Geraet merkt ihn sich; anfangs aus.
 const Halbjahr = (() => {
   const el = L.el;
   const TAGE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
@@ -11,7 +12,13 @@ const Halbjahr = (() => {
   let ort = null;
   let H = null;
   let datum = null;          // ein Tag im angezeigten Halbjahr (null = heute)
-  let privat = false;        // private Termine im PDF
+  const SPEICHER = 'halbjahr-privat';
+  let privat = (() => { try { return localStorage.getItem(SPEICHER) === '1'; } catch (e) { return false; } })();   // private Termine zeigen
+  function privatSetzen(wert) {
+    privat = wert;
+    try { localStorage.setItem(SPEICHER, wert ? '1' : '0'); } catch (e) { /* ohne Speicher */ }
+    zeichnen();
+  }
 
   const iso = (j, m, t) => j + '-' + String(m).padStart(2, '0') + '-' + String(t).padStart(2, '0');
   const kw = d => { const x = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const t = x.getUTCDay() || 7;
@@ -45,7 +52,7 @@ const Halbjahr = (() => {
   }
 
   function zeichnen() {
-    const haken = el('input', { type: 'checkbox', checked: privat ? true : null, onchange: ev => { privat = ev.target.checked; } });
+    const haken = el('input', { type: 'checkbox', checked: privat ? true : null, onchange: ev => privatSetzen(ev.target.checked) });
     L.setzen(ort,
       el('div', { class: 'werkzeug' }, el('h1', { class: 'dreieck', text: 'Woche' }), umschalter('halbjahr')),
       el('div', { class: 'zeile wp-werkzeug' },
@@ -55,7 +62,7 @@ const Halbjahr = (() => {
         el('button', { type: 'button', 'aria-label': 'Nächstes Halbjahr', onclick: () => blaettern(H.nachher) }, L.symbol('rechts')),
         el('button', { type: 'button', onclick: () => blaettern(null) }, L.symbol('heute'), 'Heute'),
         el('span', { class: 'wb-rechts zeile' },
-          el('label', { class: 'haken klein' }, haken, 'private Termine mitdrucken'),
+          el('label', { class: 'haken klein', title: 'Gilt für die Ansicht und das PDF' }, haken, 'private Termine zeigen'),
           el('button', { type: 'button', title: 'Dieses Halbjahr als PDF auf einer A4-Seite quer, öffnet in einem neuen Tab',
             onclick: () => L.ansehen('/api/halbjahr/pdf?datum=' + H.von + (privat ? '&privat=1' : '')).catch(e => L.meldung(e.message, true)) },
           L.symbol('laden'), 'PDF'))),
@@ -77,7 +84,7 @@ const Halbjahr = (() => {
   // Eintraege eines Tages: was an dem Tag beginnt zuerst (sonst verdeckt ein wochenlanges Pruefungsfenster die Klassenarbeit)
   const REIHE = { pruefung: 0, dienst: 1, schule: 2, abo: 3, privat: 4 };
   function amTag(tag) {
-    return H.eintraege.filter(t => t.datum <= tag && (t.bis || t.datum) >= tag).sort((a, b) =>
+    return H.eintraege.filter(t => (privat || t.art !== 'privat') && t.datum <= tag && (t.bis || t.datum) >= tag).sort((a, b) =>
       (a.datum === tag ? 0 : 1) - (b.datum === tag ? 0 : 1) || (REIHE[a.art] || 0) - (REIHE[b.art] || 0)
       || (a.beginn || '').localeCompare(b.beginn || ''));
   }
@@ -132,7 +139,7 @@ const Halbjahr = (() => {
   function legende() {
     const p = (klasse, text) => el('span', { class: 'zeile', style: 'gap:6px' }, el('i', { class: 'hj-leg ' + klasse }), text);
     return el('div', { class: 'zeile leise klein hj-legende' },
-      p('pruefung', 'Prüfung'), p('dienst', 'dienstlich'), p('schule', 'Schul- und Abo-Termine'), p('privat', 'privat'),
+      p('pruefung', 'Prüfung'), p('dienst', 'dienstlich'), p('schule', 'Schul- und Abo-Termine'), privat ? p('privat', 'privat') : null,
       p('ferien', 'Ferien'), p('feiertag', 'Feiertag'),
       el('span', { text: '„+2“ = zwei weitere Einträge · Zahl rechts am Montag = Kalenderwoche · Klick auf einen Tag für Woche und Termine' }));
   }

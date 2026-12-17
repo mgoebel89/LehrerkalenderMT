@@ -64,7 +64,7 @@ const Abos = (() => {
           L.feld('Name', name), L.feld('Abo-Link (ICS)', url, schule ? null : 'Outlook im Web: Einstellungen → Kalender → Freigegebene Kalender → „Kalender veröffentlichen“, „Kann alle Details anzeigen“, dann den ICS-Link kopieren.'),
           schule && !a ? L.feld('Art', art) : null,
           a ? el('label', { class: 'haken' }, aktiv, 'aktiv (regelmäßig abrufen und anzeigen)') : null,
-          schule ? null : el('label', { class: 'haken' }, privat, 'Private Termine (im Halbjahresplan lila wie eigene Privattermine, im PDF nur mit Haken „private Termine mitdrucken“)'),
+          schule ? null : el('label', { class: 'haken' }, privat, 'Private Termine (im Halbjahresplan lila wie eigene Privattermine, ausblendbar mit „private Termine zeigen“)'),
           el('p', { class: 'leise klein', text: 'Der Link ist wie ein Schlüssel zu dem Kalender. Er bleibt im Lehrerkalender und wird nur zum Abrufen benutzt.' }),
           a ? el('div', {}, L.nebenknopf('Abo entfernen …', () => entfernen(a))) : null),
         speichern: () => L.api('POST', a ? '/api/abo/' + a.id : '/api/abo', { name: name.value, url: url.value, schule, art: art.value, aktiv: aktiv.checked, privat: !schule && privat.checked }),
