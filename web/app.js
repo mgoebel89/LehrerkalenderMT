@@ -21,7 +21,7 @@ async function zeigen() {
   if (location.hash === '#pruefungen-schueler') { location.replace('#klassen'); return; }   // fruehere Adresse der Schuelerlisten
   const ziel = (location.hash || '#start').slice(1);
   const haupt = ziel.startsWith('einstellungen') ? 'einstellungen' : ziel.startsWith('planung') ? 'planung'
-    : ziel.startsWith('pruefung') ? 'pruefungen' : ziel.startsWith('klassen') ? 'klassen' : ziel;
+    : ziel.startsWith('pruefung') ? 'pruefungen' : ziel.startsWith('klassen') ? 'klassen' : ziel.startsWith('woche') ? 'woche' : ziel;
   const bereich = BEREICHE.find(b => b.a === haupt && !b.spaeter && !b.adresse && (!b.admin || S.konto.rolle === 'admin')) || BEREICHE[0];
   navigation(bereich.a);
   L.setzen(inhalt, el('p', { class: 'leise', text: 'Lädt …' }));
@@ -32,6 +32,7 @@ async function zeigen() {
     else if (bereich.a === 'planung') await planungZeigen(ziel === 'planung-bibliothek' ? 'bibliothek' : 'planung');
     else if (bereich.a === 'klassen') await klassenZeigen(ziel);
     else if (bereich.a === 'pruefungen') await pruefungenZeigen(ziel);
+    else if (bereich.a === 'woche' && ziel === 'woche-halbjahr') { titelSetzen('Halbjahr'); await Halbjahr.zeigen(inhalt); }
     else if (bereich.a === 'woche') { titelSetzen('Woche'); await Wochenblatt.zeigen(inhalt); }
     else if (bereich.a === 'formulare') { titelSetzen('Formulare'); await Formulare.zeigen(inhalt); }
     else if (bereich.a === 'dokumente') { titelSetzen('Dokumente'); await Dokumente.zeigen(inhalt); }

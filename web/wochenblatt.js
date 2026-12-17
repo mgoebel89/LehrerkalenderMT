@@ -27,7 +27,7 @@ const Wochenblatt = (() => {
     ort = ortEl;
     if (innerWidth < SCHMAL) {
       L.setzen(ort, el('div', { class: 'karte stapel', style: 'max-width:34rem' },
-        el('h1', { class: 'dreieck', text: 'Woche' }),
+        el('div', { class: 'werkzeug' }, el('h1', { class: 'dreieck', text: 'Woche' }), Halbjahr.umschalter('woche')),
         el('p', { text: 'Die Wochenansicht wie im Schulplaner gibt es auf Tablet und PC. Am Handy findest du deine Stunden, Merker und Inhalte auf der Startseite.' }),
         el('div', {}, el('a', { class: 'knopf haupt', href: '#start' }, L.symbol('start'), 'Zur Startseite'))));
       return;
@@ -53,7 +53,7 @@ const Wochenblatt = (() => {
     const ende = plusTage(W.montag, W.samstag ? 5 : 4);
     const offen = W.bloecke.filter(istOffen).length;
     const teile = [
-      el('div', { class: 'werkzeug' }, el('h1', { class: 'dreieck', text: 'Woche' })),
+      el('div', { class: 'werkzeug' }, el('h1', { class: 'dreieck', text: 'Woche' }), Halbjahr.umschalter('woche')),
       el('div', { class: 'zeile wp-werkzeug' },
         el('button', { type: 'button', 'aria-label': 'Vorige Woche', onclick: () => blattern(-7) }, L.symbol('links')),
         el('b', { text: 'KW ' + W.kw + ' · ' + ddmm(W.montag) + '–' + ddmm(ende) + ende.slice(0, 4) }),
@@ -323,5 +323,12 @@ const Wochenblatt = (() => {
       el('span', {}, el('span', { class: 'mk-l', text: 'Merker' })));
   }
 
-  return { zeigen };
+  // aus dem Halbjahresplan: die Woche dieses Tages zeigen
+  function springen(tag) {
+    montag = tag;
+    if (location.hash === '#woche') zeigen(ort).catch(e => L.meldung(e.message, true));
+    else location.hash = '#woche';
+  }
+
+  return { zeigen, springen };
 })();
