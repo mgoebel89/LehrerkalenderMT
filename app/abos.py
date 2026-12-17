@@ -85,7 +85,8 @@ def liste(con, konto, schule=False):
     else:
         zeilen = con.execute("SELECT * FROM kalender_abo WHERE lehrkraft_id = ? ORDER BY name", (konto["id"],))
     return [{"id": z["id"], "art": z["art"], "name": z["name"], "url": z["url"], "aktiv": bool(z["aktiv"]), "abgerufen": z["abgerufen"],
-             "fehler": z["fehler"], "anzahl": z["anzahl"], "schule": z["lehrkraft_id"] is None} for z in zeilen]
+             "fehler": z["fehler"], "anzahl": z["anzahl"], "schule": z["lehrkraft_id"] is None,
+             "privat": bool(z["privat"])} for z in zeilen]
 
 
 def speichern(con, konto, daten, aid=None):
@@ -94,10 +95,13 @@ def speichern(con, konto, daten, aid=None):
         raise AboFehler("Bitte einen Namen angeben (z. B. Outlook dienstlich).")
     url = url_pruefen(daten.get("url"))
     aktiv = 0 if daten.get("aktiv") is False else 1
+    privat = 1 if daten.get("privat") else 0
     if aid is not None:
         abo = _abo(con, aid)
         _darf(konto, abo)
-        con.execute("UPDATE kalender_abo SET name = ?, url = ?, aktiv = ? WHERE id = ?", (name, url, aktiv, aid))
+        if abo["lehrkraft_id"] is None:
+            privat = 0                       # Abos der Schule sind nie privat
+        con.execute("UPDATE kalender_abo SET name = ?, url = ?, aktiv = ?, privat = ? WHERE id = ?", (name, url, aktiv, privat, aid))
         return aid
     schule = bool(daten.get("schule"))
     if schule and konto["rolle"] != "admin":
@@ -105,8 +109,8 @@ def speichern(con, konto, daten, aid=None):
     art = daten.get("art") if schule else "termine"
     if art not in ARTEN:
         raise AboFehler("Bitte wählen: Ferien oder Termine.")
-    return con.execute("INSERT INTO kalender_abo (lehrkraft_id, art, name, url, aktiv, erstellt) VALUES (?, ?, ?, ?, ?, ?)",
-                       (None if schule else konto["id"], art, name, url, aktiv, db.jetzt())).lastrowid
+    return con.execute("INSERT INTO kalender_abo (lehrkraft_id, art, name, url, aktiv, privat, erstellt) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (None if schule else konto["id"], art, name, url, aktiv, 0 if schule else privat, db.jetzt())).lastrowid
 
 
 def loeschen(con, konto, aid):
@@ -233,9 +237,9 @@ def alle_abrufen(db_pfad):
 def termine(con, lid, von, bis):
     """Abo-Termine fuer den Wochenplan: Schultermine (alle) und eigene Abos, die den Zeitraum beruehren."""
     return [dict(z) for z in con.execute(
-        "SELECT t.id, t.titel, t.datum, t.bis, t.beginn, t.ende, t.ort, a.name AS quelle, "
+        "SELECT t.id, t.titel, t.datum, t.bis, t.beginn, t.ende, t.ort, a.name AS quelle, a.privat, "
         "CASE WHEN a.lehrkraft_id IS NULL THEN 'schule' ELSE 'abo' END AS art "
         "FROM abo_termin t JOIN kalender_abo a ON a.id = t.abo_id "
         "WHERE a.aktiv = 1 AND a.art = 'termine' AND (a.lehrkraft_id IS NULL OR a.lehrkraft_id = ?) "
         "AND t.datum <= ? AND COALESCE(t.bis, t.datum) >= ? ORDER BY t.datum, COALESCE(t.beginn, ''), t.titel",
-        (lid, bis.isoformat(), von.isoformat()))]
+        (lid, bis.isoformat(), von.isoformat()))]   # privat: 0/1 (nur eigene Abos)

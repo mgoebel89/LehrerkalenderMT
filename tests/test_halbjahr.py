@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import unittest
 
-from app import db, grunddaten, halbjahr, konten, pruefungen, stundenplan
+from app import abos, db, grunddaten, halbjahr, konten, pruefungen, stundenplan
 
 
 class Halbjahr(unittest.TestCase):
@@ -90,6 +90,32 @@ class Halbjahr(unittest.TestCase):
         self.assertNotIn("Zahnarzt", text)
         mit = PdfReader(io.BytesIO(halbjahr.pdf(self.con, self.lid, "2026-12-17", True)[0])).pages[0].extract_text()
         self.assertIn("Zahnarzt", mit)
+
+    def test_privates_abo(self):
+        """Termine aus einem eigenen, privaten Kalender-Abo zaehlen wie Privattermine (0.46.1)."""
+        konto = {"id": self.lid, "rolle": "lehrkraft"}
+        with db.transaktion(self.con):
+            privat = abos.speichern(self.con, konto, {"name": "Familie", "url": "https://example.org/a.ics", "privat": True})
+            dienst = abos.speichern(self.con, konto, {"name": "Outlook dienstlich", "url": "https://example.org/b.ics"})
+            self.con.executemany("INSERT INTO abo_termin (abo_id, titel, datum, beginn) VALUES (?, ?, ?, ?)",
+                                 [(privat, "Geburtstag Oma", "2026-12-05", "15:00"), (dienst, "Steuergruppe", "2026-12-08", "14:00")])
+        self.assertEqual({a["name"]: a["privat"] for a in abos.liste(self.con, konto)}, {"Familie": True, "Outlook dienstlich": False})
+        arten = {t["titel"]: t["art"] for t in halbjahr.halbjahr(self.con, self.lid, "2026-12-17")["eintraege"]}
+        self.assertEqual((arten["Geburtstag Oma"], arten["Steuergruppe"]), ("privat", "abo"))
+        from pypdf import PdfReader
+        ohne = PdfReader(io.BytesIO(halbjahr.pdf(self.con, self.lid, "2026-12-17")[0])).pages[0].extract_text()
+        self.assertNotIn("Geburtstag", ohne)
+        self.assertIn("Steuergruppe", ohne)
+        # umstellen: dienstlich wird privat
+        with db.transaktion(self.con):
+            abos.speichern(self.con, konto, {"name": "Outlook dienstlich", "url": "https://example.org/b.ics", "privat": True}, dienst)
+        arten = {t["titel"]: t["art"] for t in halbjahr.halbjahr(self.con, self.lid, "2026-12-17")["eintraege"]}
+        self.assertEqual(arten["Steuergruppe"], "privat")
+
+    def test_migration_36_eigene_abos_privat(self):
+        self.assertGreaterEqual(self.con.execute("PRAGMA user_version").fetchone()[0], 36)
+        spalten = [z[1] for z in self.con.execute("PRAGMA table_info(kalender_abo)")]
+        self.assertIn("privat", spalten)
 
 
 if __name__ == "__main__":

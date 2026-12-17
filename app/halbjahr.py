@@ -109,7 +109,8 @@ def halbjahr(con, lid, datum=None):
     for t in abos.termine(con, lid, anfang, schluss):
         # ganztaegige Abo-Termine, die nur Ferien oder Feiertag wiederholen, stehen schon als grauer Tag da
         if t.get("beginn") or (t.get("titel") or "").strip().lower() not in namen:
-            eintraege.append(t)
+            # Termine aus einem privaten eigenen Abo zaehlen wie eigene Privattermine (lila, im PDF nur mit Haken)
+            eintraege.append(dict(t, art="privat" if t.get("privat") else t["art"], privat=bool(t.get("privat"))))
     eintraege += _pruefungen(con, lid, anfang, schluss)
     eintraege.sort(key=lambda t: (t["datum"], REIHENFOLGE.get(t["art"], 9), t.get("beginn") or "", t.get("titel") or ""))
     monate = []

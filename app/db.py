@@ -812,6 +812,13 @@ MIGRATIONEN = [
     );
     CREATE INDEX vertrautes_geraet_lehrkraft ON vertrautes_geraet(lehrkraft_id);
     """,
+    # 36: Private Kalender-Abos (0.46.1): eigene Abos koennen als privat gelten; ihre Termine erscheinen im Halbjahresplan
+    #     lila wie eigene Privattermine und im PDF nur mit Haken. Bestehende eigene Abos starten als privat (umstellbar),
+    #     Schul-Abos nie. Rein ergaenzend.
+    """
+    ALTER TABLE kalender_abo ADD COLUMN privat INTEGER NOT NULL DEFAULT 0;
+    UPDATE kalender_abo SET privat = 1 WHERE lehrkraft_id IS NOT NULL;
+    """,
 ]
 
 

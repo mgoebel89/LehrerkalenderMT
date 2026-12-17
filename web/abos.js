@@ -43,6 +43,7 @@ const Abos = (() => {
           return el('div', { class: 'ka' + (a.aktiv ? '' : ' aus') },
             el('div', { class: 'zeile' }, L.symbol(a.art === 'ferien' ? 'kalender' : 'extern'), el('b', { text: a.name }),
               schule ? el('span', { class: 'chip' + (a.art === 'ferien' ? ' gelb' : ' lila'), text: a.art === 'ferien' ? 'Ferien' : 'Termine' }) : null,
+              !schule && a.privat ? el('span', { class: 'chip lila', text: 'privat' }) : null,
               a.aktiv ? null : el('span', { class: 'chip', text: 'pausiert' }),
               el('span', { class: 'rechts' }, knopf,
                 el('button', { type: 'button', class: 'leicht klein', 'aria-label': 'Abo bearbeiten', onclick: () => bearbeiten(a) }, L.symbol('stift')))),
@@ -56,15 +57,17 @@ const Abos = (() => {
       const art = el('select', {}, [['termine', 'Termine (für alle im Wochenplan)'], ['ferien', 'Ferien (trägt die Ferien ein)']].map(([w, t]) =>
         el('option', { value: w, text: t, selected: a && a.art === w ? true : null })));
       const aktiv = el('input', { type: 'checkbox', checked: !a || a.aktiv ? true : null });
+      const privat = el('input', { type: 'checkbox', checked: a && a.privat ? true : null });
       const r = await L.dialog({
         titel: a ? a.name : (schule ? 'Abo der Schule' : 'Kalender abonnieren'),
         inhalt: el('div', { class: 'felder' },
           L.feld('Name', name), L.feld('Abo-Link (ICS)', url, schule ? null : 'Outlook im Web: Einstellungen → Kalender → Freigegebene Kalender → „Kalender veröffentlichen“, „Kann alle Details anzeigen“, dann den ICS-Link kopieren.'),
           schule && !a ? L.feld('Art', art) : null,
           a ? el('label', { class: 'haken' }, aktiv, 'aktiv (regelmäßig abrufen und anzeigen)') : null,
+          schule ? null : el('label', { class: 'haken' }, privat, 'Private Termine (im Halbjahresplan lila wie eigene Privattermine, im PDF nur mit Haken „private Termine mitdrucken“)'),
           el('p', { class: 'leise klein', text: 'Der Link ist wie ein Schlüssel zu dem Kalender. Er bleibt im Lehrerkalender und wird nur zum Abrufen benutzt.' }),
           a ? el('div', {}, L.nebenknopf('Abo entfernen …', () => entfernen(a))) : null),
-        speichern: () => L.api('POST', a ? '/api/abo/' + a.id : '/api/abo', { name: name.value, url: url.value, schule, art: art.value, aktiv: aktiv.checked }),
+        speichern: () => L.api('POST', a ? '/api/abo/' + a.id : '/api/abo', { name: name.value, url: url.value, schule, art: art.value, aktiv: aktiv.checked, privat: !schule && privat.checked }),
       });
       if (!r) return;
       A = r;
