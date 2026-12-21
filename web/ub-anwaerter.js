@@ -3,6 +3,7 @@
  * Kopf mit „+ Besuch“ (öffnet den Assistenten der Übersicht mit dieser Person), „+ Beratungsgespräch“ und „+ Notiz“;
  * darunter eine Zeitleiste (Besuche, Gespräche, Notizen, neueste zuerst, mit Filter) und rechts alle Vereinbarungen
  * aus Besuchen und Gesprächen (nur Text, nicht abhakbar). Gespräche und Notizen werden im Fenster bearbeitet.
+ * 0.48.0: Gesprächsprotokoll (im Gesprächsfenster) und Gesamtbericht (im Kopf) als PDF oder ODT, mit Paperless-Ablage.
  */
 (function () {
   'use strict';
@@ -193,14 +194,23 @@
     const aktionen = [];
     if (!neu) aktionen.push({ label: 'Löschen', kind: 'danger', onClick: c => loeschen('Beratungsgespräch', '/api/ub/gespraeche/' + g.id + '/delete', c) });
     aktionen.push({ label: 'Abbrechen', kind: 'sec', onClick: c => c() });
-    aktionen.push({ label: neu ? 'Anlegen' : 'Speichern', kind: 'primary', onClick: async c => {
-      if (!datum.value) { toast('Bitte ein Datum wählen.'); return; }
+    async function sichern() {
+      if (!datum.value) { toast('Bitte ein Datum wählen.'); return null; }
       const daten = { datum: datum.value, beginn: beginn.value, ende: ende.value, anlass_id: anlass[0] || null, besuch_id: besuch.value || null,
         thema: thema.value.trim(), notizen: notizen.value, vereinbarungen: verein.value, schwerpunkte: sp };
       try {
-        await postJSON(neu ? '/api/ub/anwaerter/' + A.id + '/gespraeche' : '/api/ub/gespraeche/' + g.id + '/save', daten);
-        c(); toast(neu ? 'Gespräch angelegt.' : 'Gespeichert.'); await neuLaden();
-      } catch (e) { toast(e.message); }
+        return (await postJSON(neu ? '/api/ub/anwaerter/' + A.id + '/gespraeche' : '/api/ub/gespraeche/' + g.id + '/save', daten)).gespraech;
+      } catch (e) { toast(e.message); return null; }
+    }
+    // Protokoll: erst speichern, damit es zeigt, was im Fenster steht
+    if (!neu) aktionen.push({ label: 'Protokoll …', kind: 'sec', onClick: async c => {
+      const r = await sichern();
+      if (!r) return;
+      c(); await neuLaden();
+      ausgabe({ titel: 'Gesprächsprotokoll ausgeben', url: '/unterrichtsbesuche/gespraech/' + g.id + '/protokoll', quelle: 'ub_gespraech', id: g.id });
+    } });
+    aktionen.push({ label: neu ? 'Anlegen' : 'Speichern', kind: 'primary', onClick: async c => {
+      if (await sichern()) { c(); toast(neu ? 'Gespräch angelegt.' : 'Gespeichert.'); await neuLaden(); }
     } });
     modal({
       title: neu ? 'Neues Beratungsgespräch' : 'Beratungsgespräch',
@@ -301,6 +311,57 @@
     });
   }
 
+  // ── Ausgabe: Gesprächsprotokoll und Gesamtbericht ─────────────────────
+
+  // PDF öffnet im neuen Tab, ODT kommt als Download; mit verbundenem Paperless zusätzlich „In Paperless ablegen“.
+  async function ausgabe({ titel, url, quelle, id, bericht }) {
+    let paperless = false;
+    try { paperless = (await getJSON('/api/dokumente/konfig')).verbunden; } catch (_) { /* ohne Paperless */ }
+    let format = 'pdf';
+    const formate = el('div', { class: 'ub-radios' }, [['pdf', 'PDF (zum Lesen und Drucken)'], ['odt', 'ODT (zum Weiterbearbeiten in LibreOffice/Word)']].map(([k, t]) => {
+      const r = el('input', { type: 'radio', name: 'akFmt', value: k, checked: k === format });
+      r.addEventListener('change', () => { if (r.checked) format = k; });
+      return el('label', {}, [r, ' ' + t]);
+    }));
+    const notizen = el('input', { type: 'checkbox' });
+    const fotos = el('input', { type: 'checkbox', checked: true });
+    const von = el('input', { type: 'date' });
+    const bis = el('input', { type: 'date' });
+    // .sd-check setzt display, deshalb hier direkt statt über hidden
+    const fotoZeile = el('label', { class: 'sd-check', style: 'margin-left:1.6rem;display:none' }, [fotos, ' Fotos der Notizen einbinden']);
+    notizen.addEventListener('change', () => { fotoZeile.style.display = notizen.checked ? '' : 'none'; });
+    const werte = () => bericht ? { notizen: notizen.checked ? 1 : 0, fotos: fotos.checked ? 1 : 0, von: von.value, bis: bis.value } : {};
+    const abfrage = () => {
+      const w = werte();
+      const q = Object.keys(w).filter(x => w[x] !== '').map(x => x + '=' + encodeURIComponent(w[x])).join('&');
+      return q ? '?' + q : '';
+    };
+    modal({
+      title: titel,
+      body: el('div', {}, [
+        el('div', { class: 'drs-field' }, [el('span', { class: 'drs-field-label' }, 'Format'), formate]),
+        bericht ? el('p', { class: 'muted', style: 'margin:.2rem 0 .6rem;font-size:13px' },
+          'Enthält alle Unterrichtsbesuche (Kopfdaten, Reflexion, Vereinbarungen; den Verlauf zeigt das Besuchsprotokoll) und alle Beratungsgespräche, ältestes zuerst.') : null,
+        bericht ? el('label', { class: 'sd-check' }, [notizen, ' Notizen aufnehmen']) : null,
+        bericht ? fotoZeile : null,
+        bericht ? el('div', { class: 'form-2', style: 'margin-top:.6rem' }, [feld('Von (freiwillig)', von), feld('Bis (freiwillig)', bis)]) : null,
+      ]),
+      actions: [{ label: 'Abbrechen', kind: 'sec', onClick: c => c() }].concat(paperless ? [{ label: 'In Paperless ablegen', kind: 'sec', onClick: async c => {
+        try {
+          const r = await postJSON('/api/dokumente/ablegen', Object.assign({ quelle, id }, werte()));
+          toast('„' + r.titel + '“ geht als PDF an Paperless.');
+          c();
+        } catch (e) { toast(e.message); }
+      } }] : []).concat([{ label: 'Ausgeben', kind: 'primary', onClick: c => {
+        const ziel = url + '.' + format + abfrage();
+        if (format === 'pdf') window.open(ziel, '_blank'); else location.href = ziel;
+        c();
+      } }]),
+    });
+  }
+
+  document.getElementById('akBericht').addEventListener('click', () => ausgabe({
+    titel: 'Gesamtbericht ausgeben', url: '/unterrichtsbesuche/anwaerter/' + A.id + '/bericht', quelle: 'ub_bericht', id: A.id, bericht: true }));
   document.getElementById('akNeuGespraech').addEventListener('click', () => gespraechFenster(null));
   document.getElementById('akNeuNotiz').addEventListener('click', () => notizFenster(null));
   document.getElementById('akBearbeiten').addEventListener('click', bearbeiten);

@@ -16,7 +16,7 @@ except ImportError:
 from app import db, konten, server, ub
 
 
-class Akte(unittest.TestCase):
+class Basis(unittest.TestCase):
     def setUp(self):
         self.ordner = tempfile.mkdtemp()
         self.con = db.oeffnen(self.ordner)
@@ -38,6 +38,8 @@ class Akte(unittest.TestCase):
     def anlass(self, name):
         return next(o.id for o in ub.liste(self.k, None, "anlaesse") if o.name == name)
 
+
+class Akte(Basis):
     def test_anlaesse_vorbelegt_und_pflegbar(self):
         self.assertEqual([o.name for o in ub.liste(self.k, None, "anlaesse")],
                          ["Vorbesprechung", "Nachbesprechung", "Zwischengespräch", "Bilanzgespräch", "Sonstiges"])
@@ -137,6 +139,91 @@ class Akte(unittest.TestCase):
         self.assertIsNone(ub.datei(self.k, uuid_))           # mit der Notiz geht das Foto
 
 
+class Berichte(Basis):
+    """0.48.0: Gespraechsprotokoll und Gesamtbericht als PDF und ODT."""
+
+    def pdf_text(self, inhalt):
+        from pypdf import PdfReader
+        return "\n".join(s.extract_text() for s in PdfReader(io.BytesIO(inhalt)).pages)
+
+    def odt_text(self, inhalt):
+        import zipfile
+        with zipfile.ZipFile(io.BytesIO(inhalt)) as z:
+            self.assertEqual(z.namelist()[0], "mimetype")
+            return z.read("content.xml").decode("utf-8")
+
+    def daten(self):
+        from app import ub_bericht
+        kr = [o.id for o in ub.liste(self.k, None, "kriterien")]
+        with db.transaktion(self.con):
+            ub.besuch_speichern(self.k, self.bid, {"reflexion": "Gute Selbsteinschätzung"})
+            g0 = ub.gespraech_anlegen(self.k, self.aid, {"datum": "2026-11-10", "anlass_id": self.anlass("Vorbesprechung"),
+                                                         "vereinbarungen": "Lernziele schärfen"})["gespraech"]
+            g = ub.gespraech_anlegen(self.k, self.aid, {"datum": "2026-11-20", "beginn": "10:00", "ende": "10:30", "besuch_id": self.bid,
+                                                        "anlass_id": self.anlass("Nachbesprechung"), "thema": "Reflexion Pneumatik",
+                                                        "notizen": "Einstieg stark", "vereinbarungen": "Sicherung planen",
+                                                        "schwerpunkte": [kr[0]]})["gespraech"]
+            ub.notiz_anlegen(self.k, self.aid, {"datum": "2026-11-25", "text": "Private Beobachtung", "schwerpunkte": [kr[0]]})
+        return ub_bericht, g0, g
+
+    def test_gespraechsprotokoll(self):
+        ub_bericht, g0, g = self.daten()
+        br = ub_bericht.gespraech_bericht(self.k, g["id"])
+        # Vereinbarungen vom letzten Mal: die Vorbesprechung, nicht der verknuepfte Besuch
+        self.assertEqual(br.vorige, {"titel": "Vereinbarungen aus dem Gespräch am 10.11.2026", "text": "Lernziele schärfen"})
+        self.assertIn(("Anlass", "Nachbesprechung"), br.kopf)
+        self.assertIsNone(ub_bericht.gespraech_bericht(self.k, g0["id"]).vorige)
+        t = self.pdf_text(ub_bericht.pdf(self.k, br))
+        for stueck in ("Protokoll Beratungsgespräch", "Anna", "Einstieg stark", "Sicherung planen", "Lernziele schärfen", "Klassenführung"):
+            self.assertIn(stueck, t)
+        x = self.odt_text(ub_bericht.odt(self.k, br))
+        self.assertIn("Einstieg stark", x)
+        self.assertEqual(br.dateiname, "Beratungsgespraech_2026-11-20_Anna")
+        with self.assertRaises(ub.UbFehler):
+            ub_bericht.gespraech_bericht(self.k2, g["id"])
+
+    def test_gesamtbericht(self):
+        ub_bericht, g0, g = self.daten()
+        br = ub_bericht.gesamtbericht(self.k, self.aid, heute="2026-12-21")
+        self.assertIn(("Umfang", "1 Unterrichtsbesuch, 2 Beratungsgespräche"), br.kopf)
+        self.assertIn(("Zeitraum", "10.11.2026 bis 20.11.2026"), br.kopf)
+        t = self.pdf_text(ub_bericht.pdf(self.k, br))
+        for stueck in ("Gesamtbericht", "Übersicht", "Gute Selbsteinschätzung", "Mehr Wartezeit", "Einstieg stark", "Lernziele schärfen"):
+            self.assertIn(stueck, t)
+        self.assertNotIn("Private Beobachtung", t)              # Notizen nur mit Haken
+        self.assertLess(t.index("Lernziele schärfen"), t.index("Einstieg stark"))   # aeltestes zuerst
+        mit = ub_bericht.gesamtbericht(self.k, self.aid, mit_notizen=True)
+        self.assertIn("Private Beobachtung", self.pdf_text(ub_bericht.pdf(self.k, mit)))
+        self.assertIn("Private Beobachtung", self.odt_text(ub_bericht.odt(self.k, mit)))
+        # Schwerpunkt-Tabelle zaehlt je Art
+        tab = [b for b in mit.bloecke if b[0] == "tabelle" and b[1][0] == "Beratungsschwerpunkt"][0]
+        self.assertIn(["Klassenführung", "–", "1", "1"], tab[2])
+        # Zeitraum
+        nur = ub_bericht.gesamtbericht(self.k, self.aid, von="2026-11-15", bis="2026-11-30")
+        self.assertIn(("Umfang", "1 Unterrichtsbesuch, 1 Beratungsgespräch"), nur.kopf)
+        leer = ub_bericht.gesamtbericht(self.k, self.aid, von="2027-01-01")
+        self.assertEqual(leer.bloecke, [("leer", "In diesem Zeitraum gibt es keine Einträge.")])
+        ub_bericht.pdf(self.k, leer)
+        with self.assertRaises(ub.UbFehler):
+            ub_bericht.gesamtbericht(self.k2, self.aid)
+
+    @unittest.skipIf(Image is None, "Pillow fehlt")
+    def test_notizfoto_im_bericht(self):
+        ub_bericht, _, _ = self.daten()
+        puffer = io.BytesIO()
+        Image.new("RGB", (80, 60), (0, 99, 156)).save(puffer, "JPEG")
+        with db.transaktion(self.con):
+            n = ub.notiz_anlegen(self.k, self.aid, {"datum": "2026-11-26", "text": "Tafelbild"})["notiz"]
+            ub.notiz_foto_speichern(self.k, n["id"], {"datei": "data:image/jpeg;base64," + base64.b64encode(puffer.getvalue()).decode()})
+        br = ub_bericht.gesamtbericht(self.k, self.aid, mit_notizen=True)
+        self.assertTrue(any(b[0] == "foto" for b in br.bloecke))
+        self.assertFalse(any(b[0] == "foto" for b in ub_bericht.gesamtbericht(self.k, self.aid, mit_notizen=True, mit_fotos=False).bloecke))
+        import zipfile
+        with zipfile.ZipFile(io.BytesIO(ub_bericht.odt(self.k, br))) as z:
+            self.assertTrue(any(x.startswith("Pictures/notiz_") for x in z.namelist()))
+        ub_bericht.pdf(self.k, br)
+
+
 class Migration37(unittest.TestCase):
     def test_altes_notizfeld_wird_erste_notiz(self):
         ordner = tempfile.mkdtemp()
@@ -173,6 +260,11 @@ class Routen(unittest.TestCase):
         for p in (r"/api/ub/anwaerter/(\d+)/gespraeche", r"/api/ub/notizen/(\d+)/foto"):
             self.assertTrue(any(p in x for x in pfade), p)
         self.assertEqual(server.UB_SEITEN["/anwaerter"], "ub-anwaerter.html")
+        bericht = [r for r in server.ROUTEN if r[2] is server.api_ub_bericht][0][1]
+        self.assertEqual(bericht.fullmatch("/unterrichtsbesuche/anwaerter/3/bericht.odt").groups(), ("anwaerter", "3", "odt"))
+        self.assertEqual(bericht.fullmatch("/unterrichtsbesuche/gespraech/7/protokoll.pdf").groups(), ("gespraech", "7", "pdf"))
+        for p in ("/unterrichtsbesuche/anwaerter/3/bericht.odt", "/unterrichtsbesuche/gespraech/7/protokoll.pdf", "/unterrichtsbesuche/5/protokoll.pdf"):
+            self.assertTrue(server.UB_PROTOKOLL.fullmatch(p), p)     # sonst nimmt die Seitenauslieferung die Adresse
 
 
 if __name__ == "__main__":

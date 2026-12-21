@@ -1183,6 +1183,11 @@ def _ablage_quelle(h, con, k, daten):
                                           ordnung=daten.get("ordnung") or None)
         name = "Unterrichtsbesuch_%s_%s.pdf" % (b.datum or "ohne-Datum", re.sub(r"[^A-Za-z0-9ÄÖÜäöüß_-]+", "_", b.anwaerter.name or ""))
         return inhalt, name, b.datum or ""
+    if quelle in ("ub_gespraech", "ub_bericht"):
+        from . import ub_bericht
+        kx = _ub(h, con)
+        br = _ub_bericht(h, con, kx, "gespraech" if quelle == "ub_gespraech" else "anwaerter", oid, daten)
+        return ub_bericht.erzeuge(kx, br, "pdf"), br.dateiname + ".pdf", br.extra.get("datum") or ""
     raise Fehler(400, "Unbekannte Quelle.")
 
 
@@ -1793,6 +1798,28 @@ def api_ub_protokoll(h, con, daten, bid, fmt):
         h.herunterladen(inhalt, typ, name)
 
 
+def _ub_bericht(h, con, kx, art, oid, werte):
+    """Gespraechsprotokoll (art gespraech) oder Gesamtbericht (art anwaerter) aufbereiten."""
+    from . import ub_bericht
+    if art == "gespraech":
+        return ub_bericht.gespraech_bericht(kx, int(oid))
+    an = lambda x, vorgabe: (werte.get(x, vorgabe) not in (False, 0, "0", "", None))
+    return ub_bericht.gesamtbericht(kx, int(oid), mit_notizen=an("notizen", False), mit_fotos=an("fotos", True),
+                                    von=werte.get("von") or "", bis=werte.get("bis") or "", heute=datetime.date.today().isoformat())
+
+
+def api_ub_bericht(h, con, daten, art, oid, fmt):
+    from . import ub_bericht
+    kx = _ub(h, con)
+    br = _ub_bericht(h, con, kx, art, oid, {x: h.abfrage(x) for x in ("notizen", "fotos", "von", "bis") if h.abfrage(x) is not None})
+    inhalt = ub_bericht.erzeuge(kx, br, fmt)
+    name = "%s.%s" % (br.dateiname, fmt)
+    if fmt == "pdf":
+        h.antwort(200, inhalt, "application/pdf", extra=[("Content-Disposition", "inline; filename*=UTF-8''%s" % urllib.parse.quote(name))])
+    else:
+        h.herunterladen(inhalt, "application/vnd.oasis.opendocument.text", name)
+
+
 def api_moodle_vorschau(h, con, daten):
     k = h.konto(con)
     h.antwort(200, moodle.vorschau(con, k["id"], daten))
@@ -1948,7 +1975,7 @@ def api_update_sicherung(h, con, daten, name):
 
 
 ID = r"(\d+)"
-UB_PROTOKOLL = re.compile(r"/unterrichtsbesuche/\d+/protokoll\.(pdf|odt)")
+UB_PROTOKOLL = re.compile(r"/unterrichtsbesuche/(\d+|gespraech/\d+|anwaerter/\d+)/(protokoll|bericht)\.(pdf|odt)")
 ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("GET", r"/api/status", api_status),
     ("POST", r"/api/einrichtung", api_einrichtung),
@@ -1986,6 +2013,7 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("POST", r"/api/ub/modul", api_ub_modul),
     ("GET", r"/api/files/([a-f0-9]{32})/([^/]+)", api_ub_datei),
     ("GET", r"/unterrichtsbesuche/" + ID + r"/protokoll\.(pdf|odt)", api_ub_protokoll),
+    ("GET", r"/unterrichtsbesuche/(gespraech|anwaerter)/" + ID + r"/(?:protokoll|bericht)\.(pdf|odt)", api_ub_bericht),
     ("POST", r"/api/ub/einstellungen-allgemein", _ub_schritt(lambda k, d: ub.standard_ordnung_setzen(k, d))),
     ("GET", r"/api/ub/katalog", _ub_schritt(lambda k, d: ub.katalog(k), lesen=True)),
     ("POST", r"/api/ub/einstellungen/(kategorien|phasen|kriterien|anlaesse)", _ub_schritt(lambda k, d, art: ub.einstellung_anlegen(k, art, d))),
