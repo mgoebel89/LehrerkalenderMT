@@ -6,7 +6,9 @@
 (function () {
   const seite = document.body.dataset.seite;
   const nummer = (location.pathname.match(/\/unterrichtsbesuche\/(\d+)/) || [])[1];
-  const url = seite === 'uebersicht' ? '/api/ub/seite/uebersicht' : seite === 'einstellungen' ? '/api/ub/seite/einstellungen' : '/api/ub/seite/besuch/' + nummer;
+  const anwaerter = (location.pathname.match(/\/unterrichtsbesuche\/anwaerter\/(\d+)/) || [])[1];   // Akte (0.47.0)
+  const url = seite === 'uebersicht' ? '/api/ub/seite/uebersicht' : seite === 'einstellungen' ? '/api/ub/seite/einstellungen'
+    : seite === 'anwaerter' ? '/api/ub/seite/anwaerter/' + anwaerter : '/api/ub/seite/besuch/' + nummer;
 
   const text = t => document.createTextNode(t == null ? '' : String(t));
   function knoten(tag, attr, ...kinder) {
@@ -69,6 +71,7 @@
     document.querySelectorAll('[data-ub="name"]').forEach(n => { n.textContent = b.anwaerter; });
     document.querySelectorAll('[data-ub="unterzeile"]').forEach(n => { n.textContent = (b.thema || 'ohne Thema') + (b.klasse ? ' · ' + b.klasse : ''); });
     document.querySelectorAll('[data-ub="id"]').forEach(n => { n.setAttribute('href', n.getAttribute('href').replace('{id}', b.id)); });
+    document.querySelectorAll('[data-ub="akte"]').forEach(n => { n.textContent = b.anwaerter; n.setAttribute('href', '/unterrichtsbesuche/anwaerter/' + b.anwaerter_id); });
     const st = document.getElementById('ubdStatus');
     if (st) { st.textContent = STATUS[b.status] || b.status; st.className = 'ub-status ' + b.status; }
   }

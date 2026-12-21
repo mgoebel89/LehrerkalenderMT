@@ -237,7 +237,7 @@ function ubKarte() {
   return el('div', { class: 'karte stapel' },
     el('div', { class: 'zeile' }, el('h2', { text: 'Unterrichtsbesuche' }),
       el('span', { class: 'rechts' }, el('span', { class: 'chip ' + (an ? 'gruen' : ''), text: an ? 'an' : 'aus' }))),
-    el('p', { class: 'leise klein', text: 'Für Fachleiter und Mentoren: Besuche bei Anwärtern vom Handy mitschreiben (Phasen, Beobachtungen, Fotos, Skizzen) und als Protokoll (PDF/ODT) ausgeben. Die Besuche sieht nur dein Konto. Ausschalten blendet den Menüpunkt aus, die Daten bleiben.' }),
+    el('p', { class: 'leise klein', text: 'Für Fachleiter und Mentoren: Besuche bei Anwärtern vom Handy mitschreiben (Phasen, Beobachtungen, Fotos, Skizzen) und als Protokoll (PDF/ODT) ausgeben, dazu Beratungsgespräche und Notizen je Anwärter in einer Akte. Die Besuche sieht nur dein Konto. Ausschalten blendet den Menüpunkt aus, die Daten bleiben.' }),
     el('div', { class: 'zeile' },
       el('button', { type: 'button', class: an ? null : 'haupt', onclick: async () => {
         try {

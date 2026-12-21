@@ -819,6 +819,43 @@ MIGRATIONEN = [
     ALTER TABLE kalender_abo ADD COLUMN privat INTEGER NOT NULL DEFAULT 0;
     UPDATE kalender_abo SET privat = 1 WHERE lehrkraft_id IS NOT NULL;
     """,
+    # 37: Anwaerter-Akte (0.47.0): Beratungsgespraeche und Notizen je Anwaerter, Anlaesse der Gespraeche wie Phasen in
+    #     den Einstellungen (vorbelegt fuer jede Lehrkraft, die das Modul schon benutzt). Das bisherige Notizfeld des
+    #     Anwaerters wird die erste Notiz (das Feld selbst bleibt unangetastet). Rein ergaenzend.
+    """
+    CREATE TABLE ub_anlass (
+        id INTEGER PRIMARY KEY, lehrkraft_id INTEGER NOT NULL REFERENCES lehrkraft(id) ON DELETE CASCADE,
+        name TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0, aktiv INTEGER NOT NULL DEFAULT 1);
+    CREATE TABLE ub_gespraech (
+        id INTEGER PRIMARY KEY, lehrkraft_id INTEGER NOT NULL REFERENCES lehrkraft(id) ON DELETE CASCADE,
+        anwaerter_id INTEGER NOT NULL REFERENCES ub_anwaerter(id) ON DELETE CASCADE,
+        datum TEXT NOT NULL DEFAULT '', beginn TEXT NOT NULL DEFAULT '', ende TEXT NOT NULL DEFAULT '',
+        anlass_id INTEGER REFERENCES ub_anlass(id) ON DELETE SET NULL,
+        besuch_id INTEGER REFERENCES ub_besuch(id) ON DELETE SET NULL,
+        thema TEXT NOT NULL DEFAULT '', notizen TEXT NOT NULL DEFAULT '', vereinbarungen TEXT NOT NULL DEFAULT '',
+        erstellt TEXT NOT NULL, geaendert TEXT NOT NULL);
+    CREATE INDEX ub_gespraech_anwaerter ON ub_gespraech (anwaerter_id, datum);
+    CREATE INDEX ub_gespraech_lehrkraft ON ub_gespraech (lehrkraft_id, datum);
+    CREATE TABLE ub_gespraech_schwerpunkt (
+        id INTEGER PRIMARY KEY, gespraech_id INTEGER NOT NULL REFERENCES ub_gespraech(id) ON DELETE CASCADE,
+        kriterium_id INTEGER, position INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE ub_notiz (
+        id INTEGER PRIMARY KEY, lehrkraft_id INTEGER NOT NULL REFERENCES lehrkraft(id) ON DELETE CASCADE,
+        anwaerter_id INTEGER NOT NULL REFERENCES ub_anwaerter(id) ON DELETE CASCADE,
+        datum TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '',
+        foto_uuid TEXT NOT NULL DEFAULT '', foto_name TEXT NOT NULL DEFAULT '',
+        erstellt TEXT NOT NULL, geaendert TEXT NOT NULL);
+    CREATE INDEX ub_notiz_anwaerter ON ub_notiz (anwaerter_id, datum);
+    CREATE TABLE ub_notiz_schwerpunkt (
+        id INTEGER PRIMARY KEY, notiz_id INTEGER NOT NULL REFERENCES ub_notiz(id) ON DELETE CASCADE,
+        kriterium_id INTEGER, position INTEGER NOT NULL DEFAULT 0);
+    INSERT INTO ub_anlass (lehrkraft_id, name, position)
+        SELECT e.lehrkraft_id, v.name, v.pos FROM ub_einstellung e,
+        (SELECT 'Vorbesprechung' AS name, 0 AS pos UNION ALL SELECT 'Nachbesprechung', 1 UNION ALL SELECT 'Zwischengespräch', 2
+         UNION ALL SELECT 'Bilanzgespräch', 3 UNION ALL SELECT 'Sonstiges', 4) v;
+    INSERT INTO ub_notiz (lehrkraft_id, anwaerter_id, datum, text, erstellt, geaendert)
+        SELECT lehrkraft_id, id, substr(erstellt, 1, 10), notiz, erstellt, erstellt FROM ub_anwaerter WHERE trim(notiz) != '';
+    """,
 ]
 
 

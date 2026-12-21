@@ -176,6 +176,8 @@ VORGABE_KRITERIEN = [
     "Lehrersprache & Impulse", "Medien & Material", "Lernatmosphäre",
     "Handlungsorientierung", "Ergebnissicherung",
 ]
+# Anlaesse der Beratungsgespraeche (0.47.0), in den Einstellungen pflegbar wie die Phasen
+VORGABE_ANLAESSE = ["Vorbesprechung", "Nachbesprechung", "Zwischengespräch", "Bilanzgespräch", "Sonstiges"]
 
 _ZEIT_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _DATUM_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -263,7 +265,7 @@ class UbFehler(Exception):
         self.status = status
 
 
-TABELLEN = {"kategorien": "ub_kategorie", "phasen": "ub_phase", "kriterien": "ub_kriterium"}
+TABELLEN = {"kategorien": "ub_kategorie", "phasen": "ub_phase", "kriterien": "ub_kriterium", "anlaesse": "ub_anlass"}
 MODELLE = TABELLEN      # Name aus dem alten Tool (Pruefung "art in ub.MODELLE")
 MAX_DATEI = 8 * 1024 * 1024
 MAX_SKIZZE = 3 * 1024 * 1024
@@ -288,6 +290,8 @@ def einstellung(k, _=None):
             k.con.execute("INSERT INTO ub_phase (lehrkraft_id, name, position) VALUES (?, ?, ?)", (k.lid, name, i))
         for i, name in enumerate(VORGABE_KRITERIEN):
             k.con.execute("INSERT INTO ub_kriterium (lehrkraft_id, name, position) VALUES (?, ?, ?)", (k.lid, name, i))
+        for i, name in enumerate(VORGABE_ANLAESSE):
+            k.con.execute("INSERT INTO ub_anlass (lehrkraft_id, name, position) VALUES (?, ?, ?)", (k.lid, name, i))
         z = k.con.execute("SELECT * FROM ub_einstellung WHERE lehrkraft_id = ?", (k.lid,)).fetchone()
     return Zeile(standard_ordnung=z["standard_ordnung"])
 
@@ -311,9 +315,12 @@ def eintrag_spalte(art):
 
 def nutzung(k, art, oid):
     k = _k(k)
+    if art == "anlaesse":
+        return k.con.execute("SELECT COUNT(*) FROM ub_gespraech WHERE anlass_id = ?", (oid,)).fetchone()[0]
     n = k.con.execute("SELECT COUNT(*) FROM ub_eintrag WHERE %s = ?" % eintrag_spalte(art), (oid,)).fetchone()[0]
     if art == "kriterien":
-        n += k.con.execute("SELECT COUNT(*) FROM ub_schwerpunkt WHERE kriterium_id = ?", (oid,)).fetchone()[0]
+        for tab in ("ub_schwerpunkt", "ub_gespraech_schwerpunkt", "ub_notiz_schwerpunkt"):
+            n += k.con.execute("SELECT COUNT(*) FROM %s WHERE kriterium_id = ?" % tab, (oid,)).fetchone()[0]
     return n
 
 
@@ -427,14 +434,19 @@ def besuche_je_anwaerter(k, _=None):
     return {z[0]: z[1] for z in k.con.execute("SELECT anwaerter_id, COUNT(*) FROM ub_besuch WHERE lehrkraft_id = ? GROUP BY anwaerter_id", (k.lid,))}
 
 
-def anwaerter_dict(z, besuche_=0):
+def anwaerter_dict(z, besuche_=0, gespraeche_=0, notizen_=0):
     return {"id": z["id"], "name": z["name"], "faecher": z["faecher"], "seminar": z["seminar"], "notiz": z["notiz"],
-            "active": bool(z["aktiv"]), "besuche": besuche_}
+            "active": bool(z["aktiv"]), "besuche": besuche_, "gespraeche": gespraeche_, "notizen": notizen_}
+
+
+def _zahl_je_anwaerter(k, tab):
+    return {z[0]: z[1] for z in k.con.execute("SELECT anwaerter_id, COUNT(*) FROM %s WHERE lehrkraft_id = ? GROUP BY anwaerter_id" % tab, (k.lid,))}
 
 
 def anwaerter_liste(k):
     n = besuche_je_anwaerter(k)
-    return [anwaerter_dict(z, n.get(z["id"], 0)) for z in
+    g, no = _zahl_je_anwaerter(k, "ub_gespraech"), _zahl_je_anwaerter(k, "ub_notiz")
+    return [anwaerter_dict(z, n.get(z["id"], 0), g.get(z["id"], 0), no.get(z["id"], 0)) for z in
             k.con.execute("SELECT * FROM ub_anwaerter WHERE lehrkraft_id = ? ORDER BY aktiv DESC, name", (k.lid,))]
 
 
@@ -468,7 +480,12 @@ def anwaerter_speichern(k, aid, p):
     w = _anwaerter_werte(p)
     if w:
         k.con.execute("UPDATE ub_anwaerter SET %s WHERE id = ?" % ", ".join("%s = ?" % x for x in w), list(w.values()) + [aid])
-    return {"ok": True, "anwaerter": anwaerter_dict(_anwaerter_zeile(k, aid), besuche_je_anwaerter(k).get(aid, 0))}
+    return {"ok": True, "anwaerter": _anwaerter_mit_zahlen(k, aid)}
+
+
+def _anwaerter_mit_zahlen(k, aid):
+    return anwaerter_dict(_anwaerter_zeile(k, aid), besuche_je_anwaerter(k).get(aid, 0), _zahl_je_anwaerter(k, "ub_gespraech").get(aid, 0),
+                          _zahl_je_anwaerter(k, "ub_notiz").get(aid, 0))
 
 
 def anwaerter_besuche(k, aid):
@@ -481,9 +498,11 @@ def anwaerter_besuche(k, aid):
 
 def anwaerter_loeschen(k, aid):
     _anwaerter_zeile(k, aid)
-    n = besuche_je_anwaerter(k).get(aid, 0)
-    if n:
-        raise UbFehler("An diesem Anwärter hängen %d Besuche — bitte stilllegen." % n, 409)
+    a = _anwaerter_mit_zahlen(k, aid)
+    if a["besuche"] or a["gespraeche"] or a["notizen"]:
+        teile = [(a["besuche"], "Besuch", "Besuche"), (a["gespraeche"], "Gespräch", "Gespräche"), (a["notizen"], "Notiz", "Notizen")]
+        raise UbFehler("An diesem Anwärter hängen %s — bitte stilllegen." % ", ".join(
+            "%d %s" % (n, e if n == 1 else m) for n, e, m in teile if n), 409)
     k.con.execute("DELETE FROM ub_anwaerter WHERE id = ?", (aid,))
     return {"ok": True}
 
@@ -876,6 +895,207 @@ def datei(k, uuid_, _name=None):
 def datei_mime(k, uuid_):
     z = k.con.execute("SELECT mime FROM ub_datei WHERE uuid = ? AND lehrkraft_id = ?", (uuid_, k.lid)).fetchone()
     return z["mime"] if z else None
+
+
+# ── Anwaerter-Akte (0.47.0): Beratungsgespraeche und Notizen ─────────────────
+# Beides haengt am Anwaerter. Ein Gespraech hat einen Anlass (Einstellungen), kann an einen Besuch geknuepft sein
+# (Vor- oder Nachbesprechung), Beratungsschwerpunkte, Gespraechsnotizen und Vereinbarungen (nur Text, nicht
+# abhakbar). Eine Notiz ist ein kurzer datierter Eintrag mit optionalem Foto und Schwerpunkten als Schlagwoertern.
+
+def _schwerpunkte_setzen(k, tab, spalte_, oid, ids):
+    gueltig = []
+    for x in ids or []:
+        kid = _eigene_id(k, "ub_kriterium", x)
+        if kid and kid not in gueltig:
+            gueltig.append(kid)
+    k.con.execute("DELETE FROM %s WHERE %s = ?" % (tab, spalte_), (oid,))
+    for pos, kid in enumerate(gueltig):
+        k.con.execute("INSERT INTO %s (%s, kriterium_id, position) VALUES (?, ?, ?)" % (tab, spalte_), (oid, kid, pos))
+
+
+def _schwerpunkte_von(k, tab, spalte_, oid):
+    return [{"id": z["id"], "text": z["name"]} for z in k.con.execute(
+        "SELECT kr.id, kr.name FROM ub_kriterium kr JOIN %s s ON s.kriterium_id = kr.id WHERE s.%s = ? ORDER BY s.position, kr.id"
+        % (tab, spalte_), (oid,))]
+
+
+def _gespraech_zeile(k, gid):
+    z = k.con.execute("SELECT g.*, an.name AS anlass, a.name AS anwaerter_name FROM ub_gespraech g "
+                      "JOIN ub_anwaerter a ON a.id = g.anwaerter_id LEFT JOIN ub_anlass an ON an.id = g.anlass_id "
+                      "WHERE g.id = ? AND g.lehrkraft_id = ?", (gid, k.lid)).fetchone()
+    if z is None:
+        raise UbFehler("Nicht gefunden.", 404)
+    return z
+
+
+def gespraech_dict(k, z):
+    b = k.con.execute("SELECT id, datum, thema FROM ub_besuch WHERE id = ?", (z["besuch_id"],)).fetchone() if z["besuch_id"] else None
+    return {"id": z["id"], "art": "gespraech", "anwaerter_id": z["anwaerter_id"], "anwaerter": z["anwaerter_name"], "datum": z["datum"],
+            "beginn": z["beginn"], "ende": z["ende"], "anlass_id": z["anlass_id"], "anlass": z["anlass"] or "", "thema": z["thema"],
+            "notizen": z["notizen"], "vereinbarungen": z["vereinbarungen"],
+            "besuch": {"id": b["id"], "datum": b["datum"], "thema": b["thema"]} if b else None,
+            "schwerpunkte": _schwerpunkte_von(k, "ub_gespraech_schwerpunkt", "gespraech_id", z["id"])}
+
+
+def _gespraech_werte(k, anwaerter_id, p):
+    w = {}
+    if "datum" in p:
+        w["datum"] = datum(p.get("datum"))
+        if not w["datum"]:
+            raise UbFehler("Das Gespräch braucht ein Datum.")
+    for feld in ("beginn", "ende"):
+        if feld in p:
+            w[feld] = zeit(p.get(feld))
+    if "anlass_id" in p:
+        w["anlass_id"] = _eigene_id(k, "ub_anlass", p.get("anlass_id")) if p.get("anlass_id") else None
+    if "besuch_id" in p:
+        bid = None
+        if p.get("besuch_id"):
+            try:
+                bid = int(p.get("besuch_id"))
+            except (TypeError, ValueError):
+                bid = None
+            if bid and not k.con.execute("SELECT 1 FROM ub_besuch WHERE id = ? AND lehrkraft_id = ? AND anwaerter_id = ?",
+                                         (bid, k.lid, anwaerter_id)).fetchone():
+                raise UbFehler("Dieser Besuch gehört nicht zu diesem Anwärter.")
+        w["besuch_id"] = bid
+    if "thema" in p:
+        w["thema"] = text(p.get("thema"), 300)
+    for feld in ("notizen", "vereinbarungen"):
+        if feld in p:
+            w[feld] = text(p.get(feld))
+    return w
+
+
+def gespraech_anlegen(k, aid, p):
+    _anwaerter_zeile(k, aid)
+    w = _gespraech_werte(k, aid, dict({"datum": ""}, **p))
+    jetzt = db.jetzt()
+    w.update(lehrkraft_id=k.lid, anwaerter_id=aid, erstellt=jetzt, geaendert=jetzt)
+    gid = k.con.execute("INSERT INTO ub_gespraech (%s) VALUES (%s)" % (", ".join(w), ", ".join("?" * len(w))), list(w.values())).lastrowid
+    _schwerpunkte_setzen(k, "ub_gespraech_schwerpunkt", "gespraech_id", gid, p.get("schwerpunkte") or [])
+    return {"ok": True, "gespraech": gespraech_dict(k, _gespraech_zeile(k, gid))}
+
+
+def gespraech_speichern(k, gid, p):
+    z = _gespraech_zeile(k, gid)
+    w = _gespraech_werte(k, z["anwaerter_id"], p)
+    if w:
+        w["geaendert"] = db.jetzt()
+        k.con.execute("UPDATE ub_gespraech SET %s WHERE id = ?" % ", ".join("%s = ?" % x for x in w), list(w.values()) + [gid])
+    if "schwerpunkte" in p:
+        _schwerpunkte_setzen(k, "ub_gespraech_schwerpunkt", "gespraech_id", gid, p.get("schwerpunkte") or [])
+    return {"ok": True, "gespraech": gespraech_dict(k, _gespraech_zeile(k, gid))}
+
+
+def gespraech_loeschen(k, gid):
+    _gespraech_zeile(k, gid)
+    k.con.execute("DELETE FROM ub_gespraech WHERE id = ?", (gid,))   # Schwerpunkte gehen mit
+    return {"ok": True}
+
+
+def _notiz_zeile(k, nid):
+    z = k.con.execute("SELECT * FROM ub_notiz WHERE id = ? AND lehrkraft_id = ?", (nid, k.lid)).fetchone()
+    if z is None:
+        raise UbFehler("Nicht gefunden.", 404)
+    return z
+
+
+def notiz_dict(k, z):
+    return {"id": z["id"], "art": "notiz", "anwaerter_id": z["anwaerter_id"], "datum": z["datum"], "text": z["text"],
+            "foto": ("/api/files/%s/%s" % (z["foto_uuid"], z["foto_name"]) if z["foto_uuid"] else ""),
+            "schwerpunkte": _schwerpunkte_von(k, "ub_notiz_schwerpunkt", "notiz_id", z["id"])}
+
+
+def _notiz_werte(p):
+    w = {}
+    if "datum" in p:
+        w["datum"] = datum(p.get("datum"))
+        if not w["datum"]:
+            raise UbFehler("Die Notiz braucht ein Datum.")
+    if "text" in p:
+        w["text"] = text(p.get("text"))
+    return w
+
+
+def notiz_anlegen(k, aid, p):
+    _anwaerter_zeile(k, aid)
+    w = _notiz_werte(dict({"datum": ""}, **p))
+    if not w.get("text") and not p.get("foto_folgt"):
+        raise UbFehler("Die Notiz braucht einen Text.")
+    jetzt = db.jetzt()
+    w.update(lehrkraft_id=k.lid, anwaerter_id=aid, erstellt=jetzt, geaendert=jetzt)
+    nid = k.con.execute("INSERT INTO ub_notiz (%s) VALUES (%s)" % (", ".join(w), ", ".join("?" * len(w))), list(w.values())).lastrowid
+    _schwerpunkte_setzen(k, "ub_notiz_schwerpunkt", "notiz_id", nid, p.get("schwerpunkte") or [])
+    return {"ok": True, "notiz": notiz_dict(k, _notiz_zeile(k, nid))}
+
+
+def notiz_speichern(k, nid, p):
+    z = _notiz_zeile(k, nid)
+    w = _notiz_werte(p)
+    if "text" in p and not w.get("text") and not z["foto_uuid"]:
+        raise UbFehler("Die Notiz braucht einen Text.")
+    if w:
+        w["geaendert"] = db.jetzt()
+        k.con.execute("UPDATE ub_notiz SET %s WHERE id = ?" % ", ".join("%s = ?" % x for x in w), list(w.values()) + [nid])
+    if "schwerpunkte" in p:
+        _schwerpunkte_setzen(k, "ub_notiz_schwerpunkt", "notiz_id", nid, p.get("schwerpunkte") or [])
+    return {"ok": True, "notiz": notiz_dict(k, _notiz_zeile(k, nid))}
+
+
+def notiz_foto_speichern(k, nid, p):
+    z = _notiz_zeile(k, nid)
+    roh, mime, name = _datei_aus(p.get("datei"), ("image/jpeg", "image/png", "image/webp"), "notiz")
+    _datei_weg(k, z["foto_uuid"])      # ein Foto je Notiz
+    uuid_ = _datei_speichern(k, roh, mime, name)
+    k.con.execute("UPDATE ub_notiz SET foto_uuid = ?, foto_name = ?, geaendert = ? WHERE id = ?", (uuid_, name, db.jetzt(), nid))
+    return {"ok": True, "notiz": notiz_dict(k, _notiz_zeile(k, nid))}
+
+
+def notiz_foto_loeschen(k, nid):
+    z = _notiz_zeile(k, nid)
+    if not z["text"]:
+        raise UbFehler("Ohne Foto braucht die Notiz einen Text.")
+    _datei_weg(k, z["foto_uuid"])
+    k.con.execute("UPDATE ub_notiz SET foto_uuid = '', foto_name = '' WHERE id = ?", (nid,))
+    return {"ok": True, "notiz": notiz_dict(k, _notiz_zeile(k, nid))}
+
+
+def notiz_loeschen(k, nid):
+    z = _notiz_zeile(k, nid)
+    _datei_weg(k, z["foto_uuid"])
+    k.con.execute("DELETE FROM ub_notiz WHERE id = ?", (nid,))
+    return {"ok": True}
+
+
+def akte(k, aid):
+    """Alles zu einem Anwaerter, neueste zuerst: Besuche, Gespraeche, Notizen; dazu alle Vereinbarungen."""
+    _anwaerter_zeile(k, aid)
+    zeitleiste = []
+    for b in besuche(k, None, aid):
+        zeitleiste.append({"art": "besuch", "id": b.id, "datum": b.datum, "beginn": b.beginn, "ende": b.ende, "thema": b.thema,
+                           "klasse": b.klasse, "status": b.status, "status_label": STATUS.get(b.status, b.status),
+                           "vereinbarungen": b.vereinbarungen, "reflexion": b.reflexion,
+                           "schwerpunkte": [{"id": s.id, "text": s.name} for s in schwerpunkte(k, b.id)]})
+    for z in k.con.execute("SELECT id FROM ub_gespraech WHERE anwaerter_id = ? AND lehrkraft_id = ?", (aid, k.lid)).fetchall():
+        zeitleiste.append(gespraech_dict(k, _gespraech_zeile(k, z["id"])))
+    for z in k.con.execute("SELECT * FROM ub_notiz WHERE anwaerter_id = ? AND lehrkraft_id = ?", (aid, k.lid)).fetchall():
+        zeitleiste.append(dict(notiz_dict(k, z), beginn=""))
+    reihe = {"besuch": 0, "gespraech": 1, "notiz": 2}
+    zeitleiste.sort(key=lambda e: (e["datum"] or "", e.get("beginn") or "", -reihe[e["art"]], e["id"]), reverse=True)
+    vereinbarungen = [{"art": e["art"], "id": e["id"], "datum": e["datum"], "text": e["vereinbarungen"].strip(),
+                       "titel": ("Unterrichtsbesuch" + (" · " + e["thema"] if e["thema"] else "")) if e["art"] == "besuch"
+                       else (e["anlass"] or "Beratungsgespräch")}
+                      for e in zeitleiste if e["art"] in ("besuch", "gespraech") and (e.get("vereinbarungen") or "").strip()]
+    return {"anwaerter": _anwaerter_mit_zahlen(k, aid), "zeitleiste": zeitleiste, "vereinbarungen": vereinbarungen}
+
+
+def seite_akte(k, aid, heute):
+    einstellung(k)
+    d = akte(k, aid)
+    d.update({"heute": heute, "schwerpunktKatalog": [{"id": o.id, "name": o.name} for o in liste(k, None, "kriterien", True)],
+              "anlaesse": [{"id": o.id, "name": o.name} for o in liste(k, None, "anlaesse", True)]})
+    return d
 
 
 # ── Seiten (an Stelle der Jinja-Vorlagen): was window.UB je Seite enthaelt ──

@@ -48,9 +48,10 @@ GERAET_COOKIE = "lkmt_geraet_"   # + Konto-Nr.: vertrautes Geraet (0.42.0)
 KOPF = "X-Lehrerkalender"
 MAX_BODY = 1024 * 1024
 MAX_BODY_GROSS = 16 * 1024 * 1024        # Fotos und Skizzen der Unterrichtsbesuche (Base64)
-GROSSE_ANFRAGEN = re.compile(r"/api/ub/eintraege/\d+/(foto|skizze)|/api/schueler/fotoimport/(analyse|uebernehmen)|/api/abwesenheiten/(pruefen|einlesen|schultage/pruefen|schultage/einlesen)"
+GROSSE_ANFRAGEN = re.compile(r"/api/ub/eintraege/\d+/(foto|skizze)|/api/ub/notizen/\d+/foto|/api/schueler/fotoimport/(analyse|uebernehmen)|/api/abwesenheiten/(pruefen|einlesen|schultage/pruefen|schultage/einlesen)"
                              r"|/api/fragen/import/(pruefen|einlesen)|/api/aufgabenbild(/\d+/ersetzen)?")
-UB_SEITEN = {"": "ub-uebersicht.html", "/einstellungen": "ub-einstellungen.html", "/besuch": "ub-besuch.html", "/erfassen": "ub-erfassen.html"}
+UB_SEITEN = {"": "ub-uebersicht.html", "/einstellungen": "ub-einstellungen.html", "/besuch": "ub-besuch.html", "/erfassen": "ub-erfassen.html",
+             "/anwaerter": "ub-anwaerter.html"}
 SEITEN = {"/anmelden": "anmelden.html", "/app": "app.html", "/einrichtung": "einrichtung.html", "/einladung": "einladung.html"}
 STATISCH = re.compile(r"/static/([a-z0-9_-]+\.(css|js|svg|png|ico|webmanifest))")
 CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
@@ -348,10 +349,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.umleiten("/einrichtung" if not konten.hat_konten(con) else "/anmelden")
         if pfad in SEITEN:
             return self.datei(os.path.join(WEB_DIR, SEITEN[pfad]), "text/html")
-        ub_seite = re.fullmatch(r"/unterrichtsbesuche(/einstellungen|/\d+(/erfassen)?)?", pfad)
+        ub_seite = re.fullmatch(r"/unterrichtsbesuche(/einstellungen|/anwaerter/\d+|/\d+(/erfassen)?)?", pfad)
         if ub_seite:   # Unterrichtsbesuche: eigene Seiten wie im alten Lehrerkalender (Daten holt ub-laden.js)
             teil = ub_seite.group(1) or ""
-            name = UB_SEITEN["/erfassen" if ub_seite.group(2) else ("/besuch" if teil and teil != "/einstellungen" else teil)]
+            if teil.startswith("/anwaerter/"):   # Anwaerter-Akte (0.47.0)
+                teil = "/anwaerter"
+            name = UB_SEITEN["/erfassen" if ub_seite.group(2) else ("/besuch" if teil and teil not in ("/einstellungen", "/anwaerter") else teil)]
             return self.datei(os.path.join(WEB_DIR, name), "text/html")
         treffer = STATISCH.fullmatch(pfad)
         if treffer:
@@ -1755,6 +1758,8 @@ def api_ub_seite(h, con, daten, seite, bid=None):
             r = ub.seite_uebersicht(kx, db.heute().isoformat())
         elif seite == "einstellungen":
             r = ub.seite_einstellungen(kx)
+        elif seite == "anwaerter":
+            r = ub.seite_akte(kx, int(bid), db.heute().isoformat())
         else:
             r = ub.seite_besuch(kx, int(bid))
     h.antwort(200, r)
@@ -1977,21 +1982,31 @@ ROUTEN = [(m, re.compile(p), f) for m, p, f in [
     ("POST", r"/api/schule", api_schule),
     ("POST", r"/api/formularvorlage", api_formularvorlage),
     ("GET", r"/api/ub/seite/(uebersicht|einstellungen)", api_ub_seite),
-    ("GET", r"/api/ub/seite/(besuch)/" + ID, api_ub_seite),
+    ("GET", r"/api/ub/seite/(besuch|anwaerter)/" + ID, api_ub_seite),
     ("POST", r"/api/ub/modul", api_ub_modul),
     ("GET", r"/api/files/([a-f0-9]{32})/([^/]+)", api_ub_datei),
     ("GET", r"/unterrichtsbesuche/" + ID + r"/protokoll\.(pdf|odt)", api_ub_protokoll),
     ("POST", r"/api/ub/einstellungen-allgemein", _ub_schritt(lambda k, d: ub.standard_ordnung_setzen(k, d))),
     ("GET", r"/api/ub/katalog", _ub_schritt(lambda k, d: ub.katalog(k), lesen=True)),
-    ("POST", r"/api/ub/einstellungen/(kategorien|phasen|kriterien)", _ub_schritt(lambda k, d, art: ub.einstellung_anlegen(k, art, d))),
-    ("POST", r"/api/ub/einstellungen/(kategorien|phasen|kriterien)/reihenfolge",
+    ("POST", r"/api/ub/einstellungen/(kategorien|phasen|kriterien|anlaesse)", _ub_schritt(lambda k, d, art: ub.einstellung_anlegen(k, art, d))),
+    ("POST", r"/api/ub/einstellungen/(kategorien|phasen|kriterien|anlaesse)/reihenfolge",
      _ub_schritt(lambda k, d, art: ub.einstellung_reihenfolge(k, art, d.get("ids")))),
-    ("POST", r"/api/ub/einstellungen/(kategorien|phasen|kriterien)/" + ID + "/save", _ub_schritt(lambda k, d, art, oid: ub.einstellung_speichern(k, art, oid, d))),
-    ("POST", r"/api/ub/einstellungen/(kategorien|phasen|kriterien)/" + ID + "/delete", _ub_schritt(lambda k, d, art, oid: ub.einstellung_loeschen(k, art, oid))),
+    ("POST", r"/api/ub/einstellungen/(kategorien|phasen|kriterien|anlaesse)/" + ID + "/save", _ub_schritt(lambda k, d, art, oid: ub.einstellung_speichern(k, art, oid, d))),
+    ("POST", r"/api/ub/einstellungen/(kategorien|phasen|kriterien|anlaesse)/" + ID + "/delete", _ub_schritt(lambda k, d, art, oid: ub.einstellung_loeschen(k, art, oid))),
     ("POST", r"/api/ub/anwaerter", _ub_schritt(lambda k, d: {"ok": True, "anwaerter": ub.anwaerter_dict(ub._anwaerter_zeile(k, ub.anwaerter_anlegen(k, d)))})),
     ("POST", r"/api/ub/anwaerter/" + ID + "/save", _ub_schritt(lambda k, d, aid: ub.anwaerter_speichern(k, aid, d))),
     ("GET", r"/api/ub/anwaerter/" + ID + "/besuche", _ub_schritt(lambda k, d, aid: ub.anwaerter_besuche(k, aid), lesen=True)),
     ("POST", r"/api/ub/anwaerter/" + ID + "/delete", _ub_schritt(lambda k, d, aid: ub.anwaerter_loeschen(k, aid))),
+    # Anwaerter-Akte (0.47.0): Beratungsgespraeche und Notizen
+    ("GET", r"/api/ub/anwaerter/" + ID + "/akte", _ub_schritt(lambda k, d, aid: dict(ub.akte(k, aid), ok=True), lesen=True)),
+    ("POST", r"/api/ub/anwaerter/" + ID + "/gespraeche", _ub_schritt(lambda k, d, aid: ub.gespraech_anlegen(k, aid, d))),
+    ("POST", r"/api/ub/gespraeche/" + ID + "/save", _ub_schritt(lambda k, d, gid: ub.gespraech_speichern(k, gid, d))),
+    ("POST", r"/api/ub/gespraeche/" + ID + "/delete", _ub_schritt(lambda k, d, gid: ub.gespraech_loeschen(k, gid))),
+    ("POST", r"/api/ub/anwaerter/" + ID + "/notizen", _ub_schritt(lambda k, d, aid: ub.notiz_anlegen(k, aid, d))),
+    ("POST", r"/api/ub/notizen/" + ID + "/save", _ub_schritt(lambda k, d, nid: ub.notiz_speichern(k, nid, d))),
+    ("POST", r"/api/ub/notizen/" + ID + "/delete", _ub_schritt(lambda k, d, nid: ub.notiz_loeschen(k, nid))),
+    ("POST", r"/api/ub/notizen/" + ID + "/foto", _ub_schritt(lambda k, d, nid: ub.notiz_foto_speichern(k, nid, d))),
+    ("POST", r"/api/ub/notizen/" + ID + "/foto/delete", _ub_schritt(lambda k, d, nid: ub.notiz_foto_loeschen(k, nid))),
     ("POST", r"/api/ub/besuche", _ub_schritt(lambda k, d: ub.besuch_anlegen(k, d))),
     ("GET", r"/api/ub/besuche/" + ID, _ub_schritt(lambda k, d, bid: {"ok": True, "besuch": ub.besuch_dict(k, ub.besuch_obj(k, bid), True)}, lesen=True)),
     ("POST", r"/api/ub/besuche/" + ID + "/save", _ub_schritt(lambda k, d, bid: ub.besuch_speichern(k, bid, d))),

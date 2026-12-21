@@ -1,4 +1,4 @@
-/* Unterrichtsbesuche — Übersicht: Anwärter-Karten, Anwärter-Modal und der
+/* Unterrichtsbesuche — Übersicht: Anwärter-Karten (öffnen die Akte) und der
  * Assistent „Neuer Besuch".
  *
  * Der Assistent speichert erst am Ende, in EINEM Request — auch ein dabei neu
@@ -7,8 +7,8 @@
 (function () {
   'use strict';
   if (!window.DRS || !window.UB || !window.UBC) return;
-  const { el, feld, modal, toast, confirmDanger, wizard, postJSON, getJSON } = DRS;
-  const { fmtDatum, chipWahl } = UBC;
+  const { el, feld, modal, toast, wizard, postJSON } = DRS;
+  const { chipWahl } = UBC;
 
   let ANWAERTER = window.UB.anwaerter || [];
   const grid = document.getElementById('ubAnwGrid');
@@ -25,12 +25,14 @@
     ANWAERTER.forEach(function (a) {
       grid.appendChild(el('button', {
         type: 'button', class: 'obj-card' + (a.active ? '' : ' inaktiv'),
-        onClick: function () { anwaerterModal(a); },
+        onClick: function () { location.href = '/unterrichtsbesuche/anwaerter/' + a.id; },   // Akte (0.47.0)
       }, [
         el('span', { class: 'obj-card-title' }, a.name),
         el('span', { class: 'obj-card-meta' }, [a.faecher, a.seminar].filter(Boolean).join(' · ') || '—'),
         el('span', { class: 'obj-card-meta' },
-          (a.besuche === 1 ? '1 Besuch' : a.besuche + ' Besuche') + (a.active ? '' : ' · stillgelegt')),
+          [a.besuche === 1 ? '1 Besuch' : a.besuche + ' Besuche',
+            (a.gespraeche || 0) === 1 ? '1 Gespräch' : (a.gespraeche || 0) + ' Gespräche',
+            (a.notizen || 0) === 1 ? '1 Notiz' : (a.notizen || 0) + ' Notizen'].join(' · ') + (a.active ? '' : ' · stillgelegt')),
       ]));
     });
   }
@@ -39,14 +41,12 @@
     const name = el('input', { type: 'text', value: a.name || '', maxlength: '120' });
     const faecher = el('input', { type: 'text', value: a.faecher || '', placeholder: 'z. B. Mechatronik / Physik' });
     const seminar = el('input', { type: 'text', value: a.seminar || '', placeholder: 'Studienseminar, Fachleiter …' });
-    const notiz = el('textarea', { rows: '3' });
-    notiz.value = a.notiz || '';
+    // Notizen stehen seit 0.47.0 in der Akte (eigene, datierte Einträge), nicht mehr als Feld am Anwärter
     return {
-      nodes: [feld('Name', name), feld('Fächer', faecher), feld('Seminar', seminar), feld('Notiz', notiz)],
+      nodes: [feld('Name', name), feld('Fächer', faecher), feld('Seminar', seminar)],
       name: name,
       lies: function () {
-        return { name: name.value.trim(), faecher: faecher.value.trim(),
-          seminar: seminar.value.trim(), notiz: notiz.value.trim() };
+        return { name: name.value.trim(), faecher: faecher.value.trim(), seminar: seminar.value.trim() };
       },
     };
   }
@@ -72,83 +72,6 @@
           } catch (e) { toast(e.message); }
         } },
       ],
-    });
-  }
-
-  function anwaerterModal(a) {
-    const f = anwaerterFelder(a);
-    const besucheBox = el('div', { class: 'muted' }, 'Besuche werden geladen …');
-    getJSON('/api/ub/anwaerter/' + a.id + '/besuche').then(function (r) {
-      besucheBox.textContent = '';
-      besucheBox.className = '';
-      if (!r.besuche.length) {
-        besucheBox.appendChild(el('p', { class: 'muted' }, 'Noch kein Besuch.'));
-        return;
-      }
-      besucheBox.appendChild(el('ul', { style: 'margin:0 0 0 1.1rem' }, r.besuche.map(function (b) {
-        return el('li', {}, [
-          el('a', { href: '/unterrichtsbesuche/' + b.id }, fmtDatum(b.datum)),
-          ' · ' + (b.thema || 'ohne Thema') + ' · ' + b.status_label,
-        ]);
-      })));
-    }).catch(function () { besucheBox.textContent = 'Konnte die Besuche nicht laden.'; });
-
-    const dlg = modal({
-      title: a.name,
-      body: el('div', {}, f.nodes.concat([
-        el('div', { class: 'drs-field' }, [el('span', { class: 'drs-field-label' }, 'Besuche'), besucheBox]),
-        el('button', { type: 'button', class: 'btn-sec', onClick: function () {
-          dlg.close();
-          besuchAssistent(a.id);
-        } }, '+ Besuch für ' + a.name),
-      ])),
-      actions: [
-        { label: a.active ? 'Stilllegen / Löschen' : 'Reaktivieren', kind: 'sec', onClick: function (c) {
-          c();
-          if (!a.active) { speichern(a, { active: true }, 'Wieder aktiv.'); return; }
-          entfernen(a);
-        } },
-        { label: 'Abbrechen', kind: 'sec', onClick: function (c) { c(); } },
-        { label: 'Speichern', kind: 'primary', onClick: async function (c) {
-          const d = f.lies();
-          if (!d.name) { toast('Bitte einen Namen eintragen.'); return; }
-          if (await speichern(a, d, 'Gespeichert.')) c();
-        } },
-      ],
-    });
-  }
-
-  async function speichern(a, daten, meldung) {
-    try {
-      const r = await postJSON('/api/ub/anwaerter/' + a.id + '/save', daten);
-      Object.assign(a, r.anwaerter);
-      zeichneAnwaerter();
-      toast(meldung);
-      return true;
-    } catch (e) { toast(e.message); return false; }
-  }
-
-  function entfernen(a) {
-    const hatBesuche = a.besuche > 0;
-    confirmDanger({
-      title: a.name + ' entfernen?',
-      facts: [{ wert: a.besuche, label: a.besuche === 1 ? 'Besuch mit Protokoll' : 'Besuche mit Protokoll' }],
-      text: hatBesuche
-        ? 'Weil Besuche an dieser Person hängen, kann sie nur stillgelegt werden. '
-          + 'Sie verschwindet dann aus der Auswahl im Assistenten, die Protokolle bleiben.'
-        : 'Noch kein Besuch — die Person kann gelöscht oder stillgelegt werden.',
-      safe: 'Stilllegen',
-      onSafe: async function (c) { c(); await speichern(a, { active: false }, 'Stillgelegt.'); },
-      danger: hatBesuche ? null : 'Löschen',
-      onDanger: hatBesuche ? null : async function (c) {
-        try {
-          await postJSON('/api/ub/anwaerter/' + a.id + '/delete', {});
-          ANWAERTER = ANWAERTER.filter(function (x) { return x.id !== a.id; });
-          zeichneAnwaerter();
-          c();
-          toast('Gelöscht.');
-        } catch (e) { toast(e.message); }
-      },
     });
   }
 
@@ -263,4 +186,10 @@
   document.getElementById('ubNeuAnw').addEventListener('click', neuerAnwaerter);
   document.getElementById('ubNeuBesuch').addEventListener('click', function () { besuchAssistent(null); });
   zeichneAnwaerter();
+  // aus der Anwärter-Akte: „+ Besuch“ öffnet den Assistenten mit dieser Person (0.47.0)
+  const fuer = Number(new URLSearchParams(location.search).get('besuch_fuer'));
+  if (fuer && ANWAERTER.some(function (a) { return a.id === fuer && a.active; })) {
+    history.replaceState(null, '', location.pathname);
+    besuchAssistent(fuer);
+  }
 })();
