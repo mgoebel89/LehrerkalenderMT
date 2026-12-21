@@ -1098,6 +1098,33 @@ def seite_akte(k, aid, heute):
     return d
 
 
+def kalender_termine(con, lid, von, bis):
+    """0.49.0: Besuche und Beratungsgespraeche als dienstliche Termine fuer Startseite, Woche und Halbjahr (nur
+    lesen, nur fuer die eigene Lehrkraft und nur mit eingeschaltetem Modul). Ein Klick fuehrt in die Akte (link).
+    Die id ist ein Text (ub-b1, ub-g3), damit sie nie mit einer Termin-id verwechselt wird."""
+    z = con.execute("SELECT ub_an FROM lehrkraft WHERE id = ?", (lid,)).fetchone()
+    if not z or not z["ub_an"]:
+        return []
+    von_, bis_ = str(von)[:10], str(bis)[:10]
+    aus = []
+    for b in con.execute("SELECT b.id, b.anwaerter_id, b.datum, b.beginn, b.ende, b.klasse, b.raum, b.thema, a.name FROM ub_besuch b "
+                         "JOIN ub_anwaerter a ON a.id = b.anwaerter_id WHERE b.lehrkraft_id = ? AND b.datum BETWEEN ? AND ?",
+                         (lid, von_, bis_)):
+        ort = " · ".join(x for x in (b["klasse"], b["raum"]) if x)
+        aus.append({"id": "ub-b%d" % b["id"], "art": "dienst", "datum": b["datum"], "bis": None, "beginn": b["beginn"] or None,
+                    "ende": b["ende"] or None, "klasse_id": None, "titel": "Unterrichtsbesuch: " + b["name"],
+                    "notiz": "\n".join(x for x in (b["thema"], ort) if x), "geteilt": 0, "ub": "Unterrichtsbesuch",
+                    "link": "/unterrichtsbesuche/anwaerter/%d#besuch-%d" % (b["anwaerter_id"], b["id"])})
+    for g in con.execute("SELECT g.id, g.anwaerter_id, g.datum, g.beginn, g.ende, g.thema, an.name AS anlass, a.name FROM ub_gespraech g "
+                         "JOIN ub_anwaerter a ON a.id = g.anwaerter_id LEFT JOIN ub_anlass an ON an.id = g.anlass_id "
+                         "WHERE g.lehrkraft_id = ? AND g.datum BETWEEN ? AND ?", (lid, von_, bis_)):
+        aus.append({"id": "ub-g%d" % g["id"], "art": "dienst", "datum": g["datum"], "bis": None, "beginn": g["beginn"] or None,
+                    "ende": g["ende"] or None, "klasse_id": None, "titel": (g["anlass"] or "Beratungsgespräch") + ": " + g["name"],
+                    "notiz": g["thema"] or "", "geteilt": 0, "ub": "Beratungsgespräch",
+                    "link": "/unterrichtsbesuche/anwaerter/%d#gespraech-%d" % (g["anwaerter_id"], g["id"])})
+    return aus
+
+
 # ── Seiten (an Stelle der Jinja-Vorlagen): was window.UB je Seite enthaelt ──
 
 def seite_uebersicht(k, heute):

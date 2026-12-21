@@ -224,6 +224,39 @@ class Berichte(Basis):
         ub_bericht.pdf(self.k, br)
 
 
+class Kalender(Basis):
+    """0.49.0: Besuche und Gespraeche als dienstliche Termine (nur lesen, Link in die Akte)."""
+
+    def test_termine_in_woche_und_halbjahr(self):
+        import datetime
+        from app import halbjahr, stundenplan, wochenblatt
+        with db.transaktion(self.con):
+            ub.gespraech_anlegen(self.k, self.aid, {"datum": "2026-11-19", "beginn": "14:00", "ende": "14:30",
+                                                    "anlass_id": self.anlass("Vorbesprechung"), "thema": "Planung"})
+        von, bis = datetime.date(2026, 11, 16), datetime.date(2026, 11, 22)
+        self.assertEqual(stundenplan._termine(self.con, self.k.lid, von, bis), [])        # Modul aus: nichts
+        self.con.execute("UPDATE lehrkraft SET ub_an = 1 WHERE id = ?", (self.k.lid,))
+        t = stundenplan._termine(self.con, self.k.lid, von, bis)
+        self.assertEqual([(x["id"], x["titel"], x["art"], x["beginn"]) for x in t],
+                         [("ub-g1", "Vorbesprechung: Anna", "dienst", "14:00"), ("ub-b%d" % self.bid, "Unterrichtsbesuch: Anna", "dienst", "07:45")])
+        self.assertEqual(t[0]["link"], "/unterrichtsbesuche/anwaerter/%d#gespraech-1" % self.aid)
+        self.assertEqual(t[1]["link"], "/unterrichtsbesuche/anwaerter/%d#besuch-%d" % (self.aid, self.bid))
+        self.assertEqual(t[1]["notiz"], "Pneumatik")
+        # ausserhalb des Zeitraums nichts, fremde Lehrkraft nichts
+        self.assertEqual(stundenplan._termine(self.con, self.k.lid, bis + datetime.timedelta(days=1), bis + datetime.timedelta(days=7)), [])
+        self.con.execute("UPDATE lehrkraft SET ub_an = 1 WHERE id = ?", (self.k2.lid,))
+        self.assertEqual(stundenplan._termine(self.con, self.k2.lid, von, bis), [])
+        # Startseite, Woche, Halbjahr (samt PDFs)
+        w = stundenplan.woche(self.con, self.k.lid, von, "2026-11-18T08:00")
+        self.assertEqual([x["id"] for x in w["termine"]], ["ub-g1", "ub-b%d" % self.bid])
+        self.assertEqual(len(wochenblatt.woche(self.con, self.k.lid, von, "2026-11-18T08:00")["termine"]), 2)
+        h = halbjahr.halbjahr(self.con, self.k.lid, "2026-11-18")
+        self.assertEqual({x["id"] for x in h["eintraege"] if x.get("link")}, {"ub-b%d" % self.bid, "ub-g1"})
+        self.assertTrue(halbjahr.pdf(self.con, self.k.lid, "2026-11-18")[0].startswith(b"%PDF"))
+        inhalt = wochenblatt.pdf(self.con, self.k.lid, von)
+        self.assertTrue((inhalt[0] if isinstance(inhalt, tuple) else inhalt).startswith(b"%PDF"))
+
+
 class Migration37(unittest.TestCase):
     def test_altes_notizfeld_wird_erste_notiz(self):
         ordner = tempfile.mkdtemp()

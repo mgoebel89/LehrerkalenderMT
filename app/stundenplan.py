@@ -604,10 +604,17 @@ def termin_loeschen(con, lid, tid):
 
 
 def _termine(con, lid, von, bis):
-    return [dict(t) for t in con.execute(
+    """Eigene Termine im Zeitraum; dazu (0.49.0) Unterrichtsbesuche und Beratungsgespraeche als dienstliche Termine
+    zum Lesen (mit link in die Anwaerter-Akte). So erscheinen sie auf der Startseite, unter "Woche" und im Halbjahr."""
+    from . import ub
+    eigene = [dict(t) for t in con.execute(
         "SELECT id, art, datum, bis, beginn, ende, klasse_id, titel, notiz, geteilt FROM termin WHERE lehrkraft_id = ? "
         "AND datum <= ? AND COALESCE(bis, datum) >= ? ORDER BY datum, COALESCE(beginn, ''), id",
         (lid, bis.isoformat(), von.isoformat()))]
+    besuche = ub.kalender_termine(con, lid, von, bis)
+    if not besuche:
+        return eigene
+    return sorted(eigene + besuche, key=lambda t: (t["datum"], t["beginn"] or ""))
 
 
 # --- Wochenplan ---

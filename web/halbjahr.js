@@ -129,6 +129,7 @@ const Halbjahr = (() => {
     ];
     liste.forEach(t => {
       if (t.art === 'pruefung') punkte.push(['pruefung', kurz(t), () => { location.hash = '#pruefung-' + t.id; }]);
+      else if (t.link) punkte.push(['auge', kurz(t), () => { location.href = t.link; }]);   // Besuch/Gespraech: in die Anwaerter-Akte
       else if (t.quelle) punkte.push(['kalender', kurz(t), () => A.aboTermin(t)]);   // aus einem Kalender-Abo
       else if (t.art === 'dienst' || t.art === 'privat') punkte.push(['stift', kurz(t), () => A.terminBearbeiten(t, t.datum)]);
       else punkte.push(['kalender', kurz(t), () => A.aboTermin(t)]);

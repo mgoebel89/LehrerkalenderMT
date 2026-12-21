@@ -162,6 +162,11 @@ const Woche = (() => {
 
   function terminKarte(t) {
     const abo = t.art === 'schule' || t.art === 'abo';
+    if (t.link) {   // 0.49.0: Unterrichtsbesuch oder Beratungsgespraech, geaendert wird in der Anwaerter-Akte
+      return el('button', { type: 'button', class: 'wp-ev dienst ub', title: t.ub + (t.notiz ? ' · ' + t.notiz.replace(/\n/g, ' · ') : '') + ' – öffnet die Anwärter-Akte',
+        onclick: () => { location.href = t.link; } },
+        L.symbol('auge'), el('span', { text: (t.beginn ? t.beginn + ' ' : '') + t.titel }));
+    }
     if (t.fremd) {   // Stufe E: geteilter Klassentermin einer Kollegin/eines Kollegen, nur ansehen
       return el('button', { type: 'button', class: 'wp-ev dienst fremd', title: t.klasse + ' · eingetragen von ' + t.von_name, onclick: () => fremderTermin(t) },
         L.symbol('klassen'), el('span', { text: (t.beginn ? t.beginn + ' ' : '') + t.klasse + ': ' + t.titel }));

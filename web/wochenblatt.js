@@ -98,9 +98,10 @@ const Wochenblatt = (() => {
       el('span', { class: 'ter' },
         termineAm(t).map(x => {
           const abo = x.art === 'schule' || x.art === 'abo';
-          return el('button', { type: 'button', class: 'wb-termin ' + x.art, title: (abo ? x.quelle + ': ' : '') + x.titel,
-            onclick: () => (abo ? A.aboTermin(x) : A.terminBearbeiten(x)) },
-          L.symbol(x.art === 'schule' ? 'klassen' : x.art === 'abo' ? 'extern' : x.art === 'dienst' ? 'kalender' : 'konto'),
+          // 0.49.0: Unterrichtsbesuch oder Beratungsgespraech fuehrt in die Anwaerter-Akte
+          return el('button', { type: 'button', class: 'wb-termin ' + x.art, title: x.link ? x.titel + ' – öffnet die Anwärter-Akte' : (abo ? x.quelle + ': ' : '') + x.titel,
+            onclick: () => (x.link ? (location.href = x.link) : abo ? A.aboTermin(x) : A.terminBearbeiten(x)) },
+          L.symbol(x.link ? 'auge' : x.art === 'schule' ? 'klassen' : x.art === 'abo' ? 'extern' : x.art === 'dienst' ? 'kalender' : 'konto'),
           el('span', { text: (x.beginn ? x.beginn + ' ' : '') + x.titel }));
         }),
         el('button', { type: 'button', class: 'leicht klein wb-plus', 'aria-label': 'Termin am ' + L.tag(t.datum).trim(),
